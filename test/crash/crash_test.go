@@ -27,6 +27,7 @@ func TestCrashAtEveryPoint(t *testing.T) {
 		{"nats", (*harness.Env).NATS},
 		{"kafka", (*harness.Env).Kafka},
 		{"sqs", (*harness.Env).SQS},
+		{"clickhouse", (*harness.Env).ClickHouse},
 	}
 	points := []struct {
 		name  string

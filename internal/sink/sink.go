@@ -21,6 +21,12 @@ type BatchSender interface {
 	SendBatch(ctx context.Context, evs []event.Event) error
 }
 
+// Setuper is implemented by sinks that can prepare their destination, such as
+// creating a table. It must be safe to run twice.
+type Setuper interface {
+	Setup(ctx context.Context) (statement string, err error)
+}
+
 type Checker interface {
 	Check(ctx context.Context) error
 }

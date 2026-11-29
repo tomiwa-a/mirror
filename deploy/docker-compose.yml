@@ -109,6 +109,24 @@ services:
       timeout: 5s
       retries: 40
 
+  clickhouse:
+    profiles: ["clickhouse"]
+    image: clickhouse/clickhouse-server:24.8
+    environment:
+      CLICKHOUSE_DB: mirror
+      CLICKHOUSE_USER: mirror
+      CLICKHOUSE_PASSWORD: mirror
+    ports:
+      - "9002:9000"
+      - "8124:8123"
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client -u mirror --password mirror -q 'SELECT 1'"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
   subscriber:
     image: natsio/nats-box:latest
     command: ["nats", "sub", "-s", "nats://nats:4222", "events.>"]

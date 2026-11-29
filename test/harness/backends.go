@@ -20,6 +20,7 @@ type backend interface {
 	sourceYAML(n *Node) string
 	insert(t *testing.T, aggregate, id string, seq int)
 	insertBatch(t *testing.T, aggregate string, count int)
+	insertPayload(t *testing.T, aggregate, id, payload string)
 	cleanup(n *Node)
 }
 
@@ -55,6 +56,16 @@ func (b *pgBackend) insertBatch(t *testing.T, aggregate string, count int) {
 		`INSERT INTO mirror_outbox (aggregate, aggregate_id, event_type, payload)
 		 SELECT $1, 'B' || g, 'loan.updated', jsonb_build_object('n', g) FROM generate_series(1, $2::int) g`,
 		aggregate, count)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (b *pgBackend) insertPayload(t *testing.T, aggregate, id, payload string) {
+	t.Helper()
+	_, err := b.db.Exec(context.Background(),
+		`INSERT INTO mirror_outbox (aggregate, aggregate_id, event_type, payload)
+		 VALUES ($1, $2, 'loan.updated', to_jsonb($3::text))`, aggregate, id, payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +120,16 @@ func (b *mysqlBackend) insertBatch(t *testing.T, aggregate string, count int) {
 		}
 	}
 	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (b *mysqlBackend) insertPayload(t *testing.T, aggregate, id, payload string) {
+	t.Helper()
+	_, err := b.db.Exec(
+		`INSERT INTO mirror_outbox (aggregate, aggregate_id, event_type, payload)
+		 VALUES (?, ?, 'loan.updated', JSON_QUOTE(?))`, aggregate, id, payload)
+	if err != nil {
 		t.Fatal(err)
 	}
 }

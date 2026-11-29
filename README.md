@@ -338,7 +338,7 @@ Sinks are plugins behind a small interface; the core owns ordering, retries, the
 | Sink | Build |
 |---|---|
 | NATS JetStream, webhook | always |
-| Kafka (and Redpanda, MSK, Confluent, Event Hubs), SQS, SNS | default build; left out of `go build -tags slim` |
+| Kafka (and Redpanda, MSK, Confluent, Event Hubs), SQS, SNS, ClickHouse | default build; left out of `go build -tags slim` |
 
 ```
 mirror sink test <name>          # check connection and credentials, publish nothing

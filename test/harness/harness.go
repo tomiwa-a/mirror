@@ -290,6 +290,12 @@ func (n *Node) Insert(aggregate, id string, seq int) {
 	n.env.backend.insert(n.t, aggregate, id, seq)
 }
 
+// InsertPayload writes one row whose payload is the given string, as a JSON string.
+func (n *Node) InsertPayload(aggregate, id, payload string) {
+	n.t.Helper()
+	n.env.backend.insertPayload(n.t, aggregate, id, payload)
+}
+
 // InsertBatch writes count rows in a single transaction.
 func (n *Node) InsertBatch(aggregate string, count int) {
 	n.t.Helper()

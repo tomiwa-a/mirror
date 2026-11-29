@@ -1,0 +1,30 @@
+# Business events into ClickHouse, with "approved per day" answered in SQL.
+# Start the backends:  docker compose --profile clickhouse up -d --wait postgres clickhouse
+# Create the table:    mirror sink setup analytics -c deploy/mirror.clickhouse.yaml
+# Then run Mirror, write some loan.approved rows, and query (see docs/sinks/clickhouse.md):
+#   docker compose exec clickhouse clickhouse-client -u mirror --password mirror -d mirror \
+#     -q "SELECT toDate(occurred_at) day, count() FROM mirror_events FINAL WHERE type='loan.approved' GROUP BY day"
+version: "1"
+
+source:
+  postgres:
+    dsn: "${DATABASE_URL}"
+    slot: mirror_slot
+    publication: mirror_pub
+    tables: [public.mirror_outbox]
+  outbox:
+    table: public.mirror_outbox
+
+sinks:
+  analytics:
+    type: clickhouse
+    dsn: clickhouse://mirror:mirror@localhost:9002/mirror
+    batch_size: 1000
+    flush_interval: 1s
+
+routes:
+  - match: { event_type: "loan.*" }
+    sink: analytics
+
+dlq:
+  path: ./mirror-dlq.db

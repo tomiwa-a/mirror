@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	ch "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awssqs "github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/nats-io/nats.go"
@@ -219,4 +220,92 @@ func (d *sqsDest) Delivered() []event.Event {
 			})
 		}
 	}
+}
+
+type ClickHouse struct {
+	t         *testing.T
+	dsn       string
+	table     string
+	batchSize int
+	flush     string
+}
+
+// ClickHouse is a destination test can query directly. It skips the test unless CLICKHOUSE_DSN is set. Delivered reads the
+// table without FINAL, so a duplicate that has not merged away is still visible.
+func (e *Env) ClickHouse(t *testing.T) Destination {
+	t.Helper()
+	return e.ClickHouseBatch(t, 3, "100ms")
+}
+
+// ClickHouseBatch sets how events are grouped before each insert.
+func (e *Env) ClickHouseBatch(t *testing.T, size int, flush string) *ClickHouse {
+	t.Helper()
+	dsn := os.Getenv("CLICKHOUSE_DSN")
+	if dsn == "" {
+		t.Skip("set CLICKHOUSE_DSN (docker compose --profile clickhouse up -d --wait clickhouse)")
+	}
+	d := &ClickHouse{t: t, dsn: dsn, table: "mirror_" + randomName(), batchSize: size, flush: flush}
+
+	conn := d.open()
+	ddl := "CREATE TABLE " + d.table + ` (
+    id String, version UInt8, source LowCardinality(String), ` + "`table`" + ` String, op LowCardinality(String),
+    key String, aggregate LowCardinality(String), aggregate_id String, type LowCardinality(String),
+    payload String, occurred_at DateTime64(6, 'UTC'), lsn String, txid UInt32, inserted_at DateTime DEFAULT now()
+) ENGINE = ReplacingMergeTree(inserted_at) PARTITION BY toYYYYMM(occurred_at) ORDER BY id
+SETTINGS non_replicated_deduplication_window = 1000`
+	if err := conn.Exec(context.Background(), ddl); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = conn.Exec(context.Background(), "DROP TABLE IF EXISTS "+d.table)
+		_ = conn.Close()
+	})
+	return d
+}
+
+func (d *ClickHouse) open() ch.Conn {
+	opts, err := ch.ParseDSN(d.dsn)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	conn, err := ch.Open(opts)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return conn
+}
+
+func (d *ClickHouse) Table() string { return d.table }
+
+// Conn opens a connection for queries the test makes against the destination.
+func (d *ClickHouse) Conn() ch.Conn { return d.open() }
+
+func (d *ClickHouse) SinkYAML() string {
+	return fmt.Sprintf(`  out:
+    type: clickhouse
+    dsn: %q
+    table: %s
+    batch_size: %d
+    flush_interval: %s`, d.dsn, d.table, d.batchSize, d.flush)
+}
+
+func (d *ClickHouse) Delivered() []event.Event {
+	d.t.Helper()
+	conn := d.open()
+	defer conn.Close()
+	rows, err := conn.Query(context.Background(), "SELECT id, aggregate, aggregate_id, type, key, lsn FROM "+d.table)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	defer rows.Close()
+
+	var out []event.Event
+	for rows.Next() {
+		var ev event.Event
+		if err := rows.Scan(&ev.ID, &ev.Aggregate, &ev.AggregateID, &ev.Type, &ev.Key, &ev.LSN); err != nil {
+			d.t.Fatal(err)
+		}
+		out = append(out, ev)
+	}
+	return out
 }

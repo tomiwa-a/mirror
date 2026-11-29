@@ -371,11 +371,11 @@ ClickHouse receives events and does the adding-up itself with SQL. Mirror does n
 
 **ClickHouse**
 
-- [ ] Batch insert over the native protocol.
-- [ ] **Table setup:** `ReplacingMergeTree` keyed by event id, which absorbs duplicates; a setup command creates it.
-- [ ] A deterministic dedupe token per batch.
-- [ ] Docs with copy-pasteable queries, including the `FINAL` caveat for exact counts.
-- [ ] Compose demo with a sample "approved value per day" query and a materialized-view example.
+- [x] Batch insert over the native protocol.
+- [x] **Table setup:** `ReplacingMergeTree` keyed by event id, which absorbs duplicates; a setup command creates it.
+- [x] A deterministic dedupe token per batch.
+- [x] Docs with copy-pasteable queries, including the `FINAL` caveat for exact counts.
+- [x] Compose demo with a sample "approved value per day" query and a materialized-view example. *(A compose profile for ClickHouse plus `deploy/mirror.clickhouse.yaml` and queries in the docs, all run by hand; Mirror itself is not a compose service for this demo. The view counts distinct ids; a running sum would double-count after a re-cut batch, which the docs say.)*
 
 **Stretch, on the same foundation**
 
@@ -384,11 +384,11 @@ ClickHouse receives events and does the adding-up itself with SQL. Mirror does n
 
 ### Exit criteria
 
-- [ ] The crash harness passes for ClickHouse: no loss, and duplicates collapse under the documented query.
-- [ ] A poison event inside a batch is isolated and dead-lettered while the rest of the batch lands.
-- [ ] A 1,000-event batch is a single insert, verified from ClickHouse's own insert log.
-- [ ] The conformance suite passes, including the batch extension.
-- [ ] Adding ClickHouse changed no core file except what the batching foundation required.
+- [x] The crash harness passes for ClickHouse: no loss, and duplicates collapse under the documented query. *(Three source-side points, on Postgres and MySQL; the after-DLQ point needs a failing sink, so it is covered by the poison test instead.)*
+- [x] A poison event inside a batch is isolated and dead-lettered while the rest of the batch lands.
+- [x] A 1,000-event batch is a single insert, verified from ClickHouse's own insert log.
+- [x] The conformance suite passes, including the batch extension. *(No outage or rejection hooks: ClickHouse retries those by design, covered by unit tests; per-key order is skipped because batches do not keep it.)*
+- [x] Adding ClickHouse changed no core file except what the batching foundation required. *(That meant a `Setuper` interface and a `sink setup` command, both generic.)*
 
 **Size:** L.
 

@@ -15,7 +15,7 @@ import (
 
 func newSinkCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "sink", Short: "Work with configured sinks"}
-	cmd.AddCommand(newSinkTestCmd())
+	cmd.AddCommand(newSinkTestCmd(), newSinkSetupCmd())
 	return cmd
 }
 
@@ -102,4 +102,55 @@ func probeEvent() event.Event {
 		Payload:     payload,
 		OccurredAt:  now,
 	}
+}
+
+func newSinkSetupCmd() *cobra.Command {
+	var configPath string
+
+	cmd := &cobra.Command{
+		Use:   "setup <sink>",
+		Short: "Create what a sink needs in its destination, such as a table",
+		Long: `Prepares the destination for sinks that need it (ClickHouse creates its table).
+Safe to run again: nothing that already exists is changed.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := loadConfig(configPath)
+			if err != nil {
+				return err
+			}
+			name := args[0]
+			sc, ok := cfg.Sinks[name]
+			if !ok {
+				return fmt.Errorf("no sink named %q in %s", name, configPath)
+			}
+			reg, err := sink.Lookup(sc.Type)
+			if err != nil {
+				return err
+			}
+
+			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+			defer cancel()
+
+			logger := observability.NewLogger(cfg.Log.Level, cfg.Log.Format, cmd.ErrOrStderr())
+			s, err := reg.New(ctx, specFor(name, sc, logger))
+			if err != nil {
+				return fmt.Errorf("connect: %w", err)
+			}
+			if c, ok := s.(sink.Closer); ok {
+				defer c.Close()
+			}
+			setuper, ok := s.(sink.Setuper)
+			if !ok {
+				return fmt.Errorf("%s sinks need no setup", sc.Type)
+			}
+			statement, err := setuper.Setup(ctx)
+			if err != nil {
+				return fmt.Errorf("setup: %w", err)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "ready      %s\n\n%s\n", name, statement)
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&configPath, "config", "c", "mirror.yaml", "path to the config file")
+	return cmd
 }
