@@ -10,15 +10,15 @@ import (
 	"github.com/tomiwa-a/mirror/internal/observability"
 	"github.com/tomiwa-a/mirror/internal/pipeline"
 	"github.com/tomiwa-a/mirror/internal/sink"
-	"github.com/tomiwa-a/mirror/internal/source/postgres"
+	"github.com/tomiwa-a/mirror/internal/source"
 )
 
 const pollInterval = 2 * time.Second
 
-// monitor samples the slot, the dead-letter store, and sink health. Ready only
-// when the slot has a consumer attached and every sink is reachable.
+// monitor samples the source, the dead-letter store, and sink health. Ready only
+// when the source is streaming and every sink is reachable.
 type monitor struct {
-	client  *postgres.Client
+	src     source.Source
 	store   dlq.Store
 	metrics *observability.Metrics
 	targets map[string]pipeline.Target
@@ -46,14 +46,11 @@ func (m *monitor) poll(ctx context.Context) {
 	defer cancel()
 
 	ready := false
-	if stats, err := m.client.SlotStats(ctx); err != nil {
-		m.logger.Warn("slot stats failed; reconnecting", "error", err)
-		if rerr := m.client.ReconnectDB(ctx); rerr != nil {
-			m.logger.Warn("reconnect failed", "error", rerr)
-		}
+	if stats, err := m.src.Stats(ctx); err != nil {
+		m.logger.Warn("source stats failed", "error", err)
 	} else {
-		m.metrics.SetSlot(stats.RetainedBytes, uint64(stats.ConfirmedFlush))
-		ready = stats.Active
+		m.metrics.SetSource(m.src.Kind(), stats)
+		ready = stats.Streaming
 	}
 
 	if depth, err := m.store.Depth(ctx); err != nil {

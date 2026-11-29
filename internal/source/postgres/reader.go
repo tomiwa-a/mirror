@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -11,22 +10,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 
-	"github.com/tomiwa-a/mirror/internal/event"
 	"github.com/tomiwa-a/mirror/internal/failpoint"
+	"github.com/tomiwa-a/mirror/internal/source"
 )
 
-// ErrDecode marks a protocol or mapping failure. Reconnecting cannot fix it.
-var ErrDecode = errors.New("decode failure")
-
 const defaultStatusInterval = 10 * time.Second
-
-// Handler receives decoded events. Commit marks a transaction boundary and Ack
-// reports the highest LSN that is safe to confirm to Postgres.
-type Handler interface {
-	Submit(ctx context.Context, ev event.Event) error
-	Commit(lsn uint64)
-	Ack() uint64
-}
 
 type Reader struct {
 	client  *Client
@@ -48,7 +36,7 @@ func (r *Reader) statusInterval() time.Duration {
 	return defaultStatusInterval
 }
 
-func (r *Reader) Stream(ctx context.Context, start pglogrepl.LSN, h Handler) error {
+func (r *Reader) Stream(ctx context.Context, start pglogrepl.LSN, h source.Handler) error {
 	repl, err := r.client.replication(ctx)
 	if err != nil {
 		return err
@@ -97,7 +85,7 @@ func (r *Reader) Stream(ctx context.Context, start pglogrepl.LSN, h Handler) err
 	return nil
 }
 
-func (r *Reader) receive(ctx context.Context, repl *pgconn.PgConn, h Handler, start pglogrepl.LSN) (bool, error) {
+func (r *Reader) receive(ctx context.Context, repl *pgconn.PgConn, h source.Handler, start pglogrepl.LSN) (bool, error) {
 	recvCtx, cancel := context.WithTimeout(ctx, r.statusInterval())
 	raw, err := repl.ReceiveMessage(recvCtx)
 	cancel()
@@ -130,7 +118,7 @@ func (r *Reader) receive(ctx context.Context, repl *pgconn.PgConn, h Handler, st
 		}
 		result, err := r.decoder.Decode(xld.WALData, xld.WALStart)
 		if err != nil {
-			return false, fmt.Errorf("decode at %s: %w: %w", xld.WALStart, ErrDecode, err)
+			return false, fmt.Errorf("decode at %s: %w: %w", xld.WALStart, source.ErrFatal, err)
 		}
 		if result.Event != nil {
 			if err := h.Submit(ctx, *result.Event); err != nil {
@@ -139,14 +127,18 @@ func (r *Reader) receive(ctx context.Context, repl *pgconn.PgConn, h Handler, st
 			failpoint.Hit(failpoint.MidTransaction)
 		}
 		if result.Committed {
-			h.Commit(uint64(result.CommitLSN))
+			h.Commit(source.Position(result.CommitLSN.String()))
 		}
 	}
 	return false, nil
 }
 
-func ackOf(h Handler, start pglogrepl.LSN) pglogrepl.LSN {
-	return max(start, pglogrepl.LSN(h.Ack()))
+func ackOf(h source.Handler, start pglogrepl.LSN) pglogrepl.LSN {
+	acked, err := pglogrepl.ParseLSN(string(h.Ack()))
+	if err != nil {
+		return start
+	}
+	return max(start, acked)
 }
 
 func (r *Reader) sendStatus(ctx context.Context, repl *pgconn.PgConn, lsn pglogrepl.LSN) error {

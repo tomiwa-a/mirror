@@ -3,7 +3,7 @@ package checkpoint
 import "testing"
 
 func TestAckWaitsForEarlierEvents(t *testing.T) {
-	w := New()
+	w := New[uint64]()
 	a, b, c := w.Begin(), w.Begin(), w.Begin()
 	w.Commit(100)
 
@@ -20,7 +20,7 @@ func TestAckWaitsForEarlierEvents(t *testing.T) {
 }
 
 func TestAckStopsAtFirstUnfinishedTransaction(t *testing.T) {
-	w := New()
+	w := New[uint64]()
 	a := w.Begin()
 	w.Commit(100)
 	b := w.Begin()
@@ -37,7 +37,7 @@ func TestAckStopsAtFirstUnfinishedTransaction(t *testing.T) {
 }
 
 func TestCommitWithoutEventsAdvances(t *testing.T) {
-	w := New()
+	w := New[uint64]()
 	w.Commit(50)
 	if got := w.Ack(); got != 50 {
 		t.Fatalf("ack = %d, want 50", got)
@@ -45,7 +45,7 @@ func TestCommitWithoutEventsAdvances(t *testing.T) {
 }
 
 func TestAckNeverMovesBackwards(t *testing.T) {
-	w := New()
+	w := New[uint64]()
 	w.Commit(50)
 	w.Ack()
 	w.Begin()

@@ -11,7 +11,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pglogrepl"
 	"github.com/spf13/cobra"
 
 	"github.com/tomiwa-a/mirror/internal/config"
@@ -19,7 +18,7 @@ import (
 	"github.com/tomiwa-a/mirror/internal/event"
 	"github.com/tomiwa-a/mirror/internal/observability"
 	"github.com/tomiwa-a/mirror/internal/pipeline"
-	"github.com/tomiwa-a/mirror/internal/source/postgres"
+	"github.com/tomiwa-a/mirror/internal/source"
 )
 
 func newRunCmd() *cobra.Command {
@@ -48,76 +47,53 @@ func newRunCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&configPath, "config", "c", "mirror.yaml", "config file")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print events instead of delivering them")
 	cmd.Flags().BoolVar(&understand, "i-understand", false,
-		"create the slot even though the outbox already has rows (they will never be published)")
+		"start even though the outbox already has rows (they will never be published)")
 	return cmd
 }
 
-func openSource(ctx context.Context, cmd *cobra.Command, cfg *config.Config, understand bool) (*postgres.Client, uint64, error) {
-	client, err := postgres.Connect(ctx, postgresConfig(cfg))
+// openSource connects, runs preflight, and prepares where to start reading.
+func openSource(ctx context.Context, cmd *cobra.Command, cfg *config.Config, logger *slog.Logger, understand bool) (source.Source, source.Position, error) {
+	src, err := newSource(ctx, cfg, logger)
 	if err != nil {
-		return nil, 0, err
+		return nil, "", err
 	}
 
-	checks, err := client.Preflight(ctx)
+	checks, err := src.Preflight(ctx)
 	if err != nil {
-		closeClient(ctx, client)
-		return nil, 0, err
+		closeSource(ctx, src)
+		return nil, "", err
 	}
 	printChecks(cmd.ErrOrStderr(), checks)
-	if postgres.Failed(checks) {
-		closeClient(ctx, client)
-		return nil, 0, errors.New("preflight failed; run mirror init or fix the checks above")
+	if source.Failed(checks) {
+		closeSource(ctx, src)
+		return nil, "", errors.New("preflight failed; run mirror init or fix the checks above")
 	}
 
-	if err := guardExistingRows(ctx, client, understand); err != nil {
-		closeClient(ctx, client)
-		return nil, 0, err
-	}
-
-	start, err := client.EnsureSlot(ctx)
+	start, err := src.Start(ctx, source.StartOptions{Understand: understand})
 	if err != nil {
-		closeClient(ctx, client)
-		return nil, 0, err
+		closeSource(ctx, src)
+		return nil, "", err
 	}
-	return client, uint64(start), nil
+	return src, start, nil
 }
 
-// guardExistingRows refuses to create a slot over a non-empty outbox without
-// explicit consent, because those rows would be silently skipped.
-func guardExistingRows(ctx context.Context, client *postgres.Client, understand bool) error {
-	if _, exists, err := client.SlotLSN(ctx); err != nil || exists || understand {
-		return err
-	}
-	has, err := client.OutboxHasRows(ctx)
-	if err != nil {
-		return err
-	}
-	if has {
-		return errors.New("the outbox already has rows and no slot exists: rows committed before the slot is created " +
-			"are never published (there is no snapshot in v0.1); pass --i-understand to continue")
-	}
-	return nil
-}
-
-func closeClient(ctx context.Context, client *postgres.Client) {
+func closeSource(ctx context.Context, src source.Source) {
 	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	_ = client.Close(closeCtx)
+	_ = src.Close(closeCtx)
 }
 
 func runDry(ctx context.Context, cmd *cobra.Command, cfg *config.Config, understand bool) error {
-	client, start, err := openSource(ctx, cmd, cfg, understand)
+	logger := observability.NewLogger(cfg.Log.Level, cfg.Log.Format, cmd.ErrOrStderr())
+	src, start, err := openSource(ctx, cmd, cfg, logger, understand)
 	if err != nil {
 		return err
 	}
-	defer closeClient(ctx, client)
-
-	logger := observability.NewLogger(cfg.Log.Level, cfg.Log.Format, cmd.ErrOrStderr())
-	reader := postgres.NewReader(client, postgres.NewDecoder(postgresConfig(cfg), logger), logger)
+	defer closeSource(ctx, src)
 
 	out := json.NewEncoder(cmd.OutOrStdout())
 	out.SetEscapeHTML(false)
-	return reader.Stream(ctx, lsn(start), &printer{out: out})
+	return src.Stream(ctx, start, &printer{out: out})
 }
 
 func runLive(ctx context.Context, cmd *cobra.Command, cfg *config.Config, understand bool) error {
@@ -148,13 +124,13 @@ func runLive(ctx context.Context, cmd *cobra.Command, cfg *config.Config, unders
 	p.Start(ctx)
 	defer p.Stop()
 
-	client, start, err := openSource(ctx, cmd, cfg, understand)
+	src, start, err := openSource(ctx, cmd, cfg, logger, understand)
 	if err != nil {
 		return err
 	}
-	defer closeClient(ctx, client)
+	defer closeSource(ctx, src)
 
-	mon := &monitor{client: client, store: store, metrics: metrics, targets: targets, logger: logger}
+	mon := &monitor{src: src, store: store, metrics: metrics, targets: targets, logger: logger}
 	go mon.run(ctx)
 
 	status := func() any {
@@ -174,57 +150,50 @@ func runLive(ctx context.Context, cmd *cobra.Command, cfg *config.Config, unders
 		}
 	}()
 
-	reader := postgres.NewReader(client, postgres.NewDecoder(postgresConfig(cfg), logger), logger)
-	return streamWithReconnect(ctx, client, reader, p, logger, start)
+	return streamWithReconnect(ctx, src, p, logger, start)
 }
 
-// streamWithReconnect resumes from the slot's confirmed position after a lost
+// streamWithReconnect resumes from the source's own position after a lost
 // connection. In-flight events are replayed, which at-least-once allows.
-// Decode failures are not retried.
-func streamWithReconnect(ctx context.Context, client *postgres.Client, reader *postgres.Reader,
-	p *pipeline.Pipeline, logger *slog.Logger, start uint64) error {
+// Fatal source errors are not retried.
+func streamWithReconnect(ctx context.Context, src source.Source, p *pipeline.Pipeline, logger *slog.Logger, start source.Position) error {
 	for {
-		err := reader.Stream(ctx, lsn(start), p)
+		err := src.Stream(ctx, start, p)
 		switch {
 		case p.Err() != nil:
 			return p.Err()
 		case ctx.Err() != nil || err == nil:
 			return nil
-		case errors.Is(err, postgres.ErrDecode):
+		case errors.Is(err, source.ErrFatal):
 			return err
 		}
 
 		logger.Warn("stream lost; reconnecting", "error", err)
 		var rerr error
-		if start, rerr = reconnect(ctx, client, logger); rerr != nil {
+		if start, rerr = reconnect(ctx, src, logger); rerr != nil {
 			return rerr
 		}
 	}
 }
 
-func reconnect(ctx context.Context, client *postgres.Client, logger *slog.Logger) (uint64, error) {
+func reconnect(ctx context.Context, src source.Source, logger *slog.Logger) (source.Position, error) {
 	backoff := time.Second
 	for {
 		timer := time.NewTimer(backoff/2 + rand.N(backoff/2+1))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return 0, nil
+			return "", nil
 		case <-timer.C:
 		}
 
-		client.ResetReplication(ctx)
-		err := client.ReconnectDB(ctx)
+		pos, err := src.Reconnect(ctx)
 		if err == nil {
-			var pos pglogrepl.LSN
-			var exists bool
-			if pos, exists, err = client.SlotLSN(ctx); err == nil {
-				if !exists {
-					return 0, errors.New("replication slot disappeared; run mirror validate")
-				}
-				logger.Info("reconnected", "lsn", pos.String())
-				return uint64(pos), nil
-			}
+			logger.Info("reconnected", "position", string(pos))
+			return pos, nil
+		}
+		if errors.Is(err, source.ErrFatal) {
+			return "", err
 		}
 		logger.Warn("reconnect failed", "error", err, "retry_in", backoff.String())
 		backoff = min(backoff*2, 30*time.Second)
@@ -235,9 +204,9 @@ func reconnect(ctx context.Context, client *postgres.Client, logger *slog.Logger
 // follows each commit immediately.
 type printer struct {
 	out *json.Encoder
-	ack uint64
+	ack source.Position
 }
 
 func (p *printer) Submit(_ context.Context, ev event.Event) error { return p.out.Encode(ev) }
-func (p *printer) Commit(lsn uint64)                              { p.ack = lsn }
-func (p *printer) Ack() uint64                                    { return p.ack }
+func (p *printer) Commit(pos source.Position)                     { p.ack = pos }
+func (p *printer) Ack() source.Position                           { return p.ack }

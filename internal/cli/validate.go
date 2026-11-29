@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tomiwa-a/mirror/internal/source/postgres"
+	"github.com/tomiwa-a/mirror/internal/source"
 )
 
 func newValidateCmd() *cobra.Command {
@@ -14,7 +14,7 @@ func newValidateCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "validate <config>",
-		Short: "Parse the config and check the Postgres setup",
+		Short: "Parse the config and check the source database setup",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadConfig(args[0])
@@ -23,25 +23,25 @@ func newValidateCmd() *cobra.Command {
 			}
 
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "config ok: %d sink(s), %d route(s), %d table(s)\n",
-				len(cfg.Sinks), len(cfg.Routes), len(cfg.Source.Postgres.Tables))
+			kind, _, _ := cfg.Source.Kind()
+			fmt.Fprintf(out, "config ok: %s source, %d sink(s), %d route(s)\n", kind, len(cfg.Sinks), len(cfg.Routes))
 			if offline {
 				return nil
 			}
 
 			ctx := cmd.Context()
-			client, err := postgres.Connect(ctx, postgresConfig(cfg))
+			src, err := newSource(ctx, cfg, nil)
 			if err != nil {
 				return err
 			}
-			defer client.Close(ctx)
+			defer closeSource(ctx, src)
 
-			checks, err := client.Preflight(ctx)
+			checks, err := src.Preflight(ctx)
 			if err != nil {
 				return err
 			}
 			printChecks(out, checks)
-			if postgres.Failed(checks) {
+			if source.Failed(checks) {
 				return errors.New("preflight failed")
 			}
 			return nil

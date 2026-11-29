@@ -1,17 +1,13 @@
 package sink
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"slices"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/tomiwa-a/mirror/internal/event"
+	"github.com/tomiwa-a/mirror/internal/strictyaml"
 )
 
 // Spec is one configured sink: its name and its own settings, with the keys
@@ -24,18 +20,7 @@ type Spec struct {
 
 // Decode fills v from the sink's settings and rejects keys v does not know,
 // so a typo in a sink's config fails at startup, not silently.
-func (s Spec) Decode(v any) error {
-	raw, err := yaml.Marshal(s.Settings)
-	if err != nil {
-		return err
-	}
-	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	dec.KnownFields(true)
-	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
-		return err
-	}
-	return nil
-}
+func (s Spec) Decode(v any) error { return strictyaml.Decode(s.Settings, v) }
 
 type Registration struct {
 	Validate    func(Spec) error

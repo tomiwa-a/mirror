@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tomiwa-a/mirror/internal/event"
+	"github.com/tomiwa-a/mirror/internal/source"
 )
 
 func get(h http.Handler, path string) (int, string) {
@@ -38,7 +39,7 @@ func TestMetricsExposition(t *testing.T) {
 	m.Sent("events", ev, 5*time.Millisecond)
 	m.DeadLettered("hooks", ev, "exhausted")
 	m.SetDLQDepth(map[string]int{"hooks": 3})
-	m.SetSlot(1024, 42)
+	m.SetSource("postgres", source.Stats{RetainedBytes: 1024, BehindBytes: 7, PurgeHeadroom: -1, Confirmed: "0/2A"})
 
 	_, body := get(NewHandler(m, func() bool { return true }, func() any { return nil }), "/metrics")
 	for _, want := range []string{
@@ -47,6 +48,8 @@ func TestMetricsExposition(t *testing.T) {
 		`mirror_dlq_depth{sink="hooks"} 3`,
 		`mirror_slot_retained_bytes 1024`,
 		`mirror_checkpoint_lsn 42`,
+		`mirror_source_retained_bytes 1024`,
+		`mirror_source_behind_bytes 7`,
 		`mirror_sink_latency_seconds_count{sink="events"} 1`,
 		`mirror_lag_seconds{aggregate="loan"}`,
 	} {
@@ -58,5 +61,14 @@ func TestMetricsExposition(t *testing.T) {
 	counts := m.Counts()
 	if counts["events"].Published != 1 || counts["hooks"].Failed != 1 {
 		t.Errorf("counts = %+v", counts)
+	}
+}
+
+func TestLSNNumber(t *testing.T) {
+	tests := map[string]uint64{"0/2A": 42, "1/0": 1 << 32, "0/19BEF88": 0x19BEF88, "garbage": 0, "": 0}
+	for in, want := range tests {
+		if got := lsnNumber(in); got != want {
+			t.Errorf("lsnNumber(%q) = %d, want %d", in, got, want)
+		}
 	}
 }

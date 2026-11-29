@@ -9,23 +9,12 @@ import (
 
 	"github.com/jackc/pglogrepl"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/tomiwa-a/mirror/internal/source"
 )
 
-type Check struct {
-	Name   string
-	OK     bool
-	Warn   bool
-	Detail string
-}
-
-func Failed(checks []Check) bool {
-	for _, check := range checks {
-		if !check.OK && !check.Warn {
-			return true
-		}
-	}
-	return false
-}
+// Check is the source-neutral preflight result.
+type Check = source.Check
 
 func (c *Client) Preflight(ctx context.Context) ([]Check, error) {
 	checks := make([]Check, 0, 9)

@@ -3,30 +3,13 @@ package cli
 import (
 	"fmt"
 	"io"
-	"time"
+	"slices"
+	"strings"
 
-	"github.com/jackc/pglogrepl"
-
-	"github.com/tomiwa-a/mirror/internal/config"
-	"github.com/tomiwa-a/mirror/internal/source/postgres"
+	"github.com/tomiwa-a/mirror/internal/source"
 )
 
-func postgresConfig(cfg *config.Config) postgres.Config {
-	interval, _ := time.ParseDuration(cfg.Checkpoint.Interval)
-	return postgres.Config{
-		DSN:         cfg.Source.Postgres.DSN,
-		Slot:        cfg.Source.Postgres.Slot,
-		Publication: cfg.Source.Postgres.Publication,
-		Tables:      cfg.Source.Postgres.Tables,
-		OutboxTable: cfg.Source.Outbox.Table,
-		Columns:     cfg.Source.Outbox.Columns,
-		StartAt:     cfg.Source.Postgres.StartAt,
-
-		StatusInterval: interval,
-	}
-}
-
-func printChecks(w io.Writer, checks []postgres.Check) {
+func printChecks(w io.Writer, checks []source.Check) {
 	for _, check := range checks {
 		status := "ok"
 		switch {
@@ -39,7 +22,42 @@ func printChecks(w io.Writer, checks []postgres.Check) {
 	}
 }
 
-func lsn(v uint64) pglogrepl.LSN { return pglogrepl.LSN(v) }
+func printStats(w io.Writer, kind string, s source.Stats) {
+	streaming := "unknown"
+	if s.StreamingKnown {
+		streaming = map[bool]string{true: "yes", false: "no"}[s.Streaming]
+	}
+	fmt.Fprintf(w, "source      %s, streaming: %s\n", kind, streaming)
+
+	if !s.Started {
+		fmt.Fprintln(w, "position    none yet: the first run creates it")
+		return
+	}
+	line := fmt.Sprintf("confirmed %s, latest %s", s.Confirmed, s.Latest)
+	if s.BehindBytes >= 0 {
+		line += fmt.Sprintf(" (%s behind)", humanBytes(s.BehindBytes))
+	}
+	fmt.Fprintf(w, "position    %s\n", line)
+	if s.RetainedBytes >= 0 {
+		fmt.Fprintf(w, "retained    %s of log held back for Mirror\n", humanBytes(s.RetainedBytes))
+	}
+	if s.PurgeHeadroom >= 0 {
+		fmt.Fprintf(w, "purge       %d log file(s) can be purged before Mirror's position is lost\n", s.PurgeHeadroom)
+	}
+
+	keys := make([]string, 0, len(s.Detail))
+	for k := range s.Detail {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = k + "=" + s.Detail[k]
+	}
+	if len(parts) > 0 {
+		fmt.Fprintf(w, "detail      %s\n", strings.Join(parts, " "))
+	}
+}
 
 func humanBytes(n int64) string {
 	const unit = 1024

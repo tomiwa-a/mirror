@@ -3,6 +3,7 @@ package bench
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/tomiwa-a/mirror/internal/pipeline"
 	"github.com/tomiwa-a/mirror/internal/router"
 	"github.com/tomiwa-a/mirror/internal/sink"
+	"github.com/tomiwa-a/mirror/internal/source"
 )
 
 type noopSink struct{ delivered atomic.Int64 }
@@ -56,10 +58,10 @@ func run(b *testing.B, lanes int) {
 			b.Fatal(err)
 		}
 		if i%100 == 99 {
-			p.Commit(uint64(i + 1))
+			p.Commit(source.Position(strconv.Itoa(i + 1)))
 		}
 	}
-	p.Commit(uint64(b.N))
+	p.Commit(source.Position(strconv.Itoa(b.N)))
 	for s.delivered.Load() < int64(b.N) {
 		time.Sleep(50 * time.Microsecond)
 	}

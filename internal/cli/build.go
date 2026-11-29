@@ -11,12 +11,22 @@ import (
 	"github.com/tomiwa-a/mirror/internal/pipeline"
 	"github.com/tomiwa-a/mirror/internal/router"
 	"github.com/tomiwa-a/mirror/internal/sink"
+	"github.com/tomiwa-a/mirror/internal/source"
 )
 
 func loadConfig(path string) (*config.Config, error) {
 	cfg, err := config.Load(path)
 	if err != nil {
 		return nil, err
+	}
+
+	kind, _, _ := cfg.Source.Kind()
+	reg, err := source.Lookup(kind)
+	if err != nil {
+		return nil, fmt.Errorf("%s: source: %w", path, err)
+	}
+	if err := reg.Validate(sourceSpec(cfg, nil)); err != nil {
+		return nil, fmt.Errorf("%s: source (%s): %w", path, kind, err)
 	}
 	for name, sc := range cfg.Sinks {
 		reg, err := sink.Lookup(sc.Type)
@@ -28,6 +38,26 @@ func loadConfig(path string) (*config.Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+func sourceSpec(cfg *config.Config, logger *slog.Logger) source.Spec {
+	_, settings, _ := cfg.Source.Kind()
+	interval, _ := time.ParseDuration(cfg.Checkpoint.Interval)
+	return source.Spec{
+		Settings:   settings,
+		Outbox:     source.Outbox{Table: cfg.Source.Outbox.Table, Columns: cfg.Source.Outbox.Columns},
+		Checkpoint: source.Checkpoint{Path: cfg.Checkpoint.Path, Interval: interval},
+		Logger:     logger,
+	}
+}
+
+func newSource(ctx context.Context, cfg *config.Config, logger *slog.Logger) (source.Source, error) {
+	kind, _, _ := cfg.Source.Kind()
+	reg, err := source.Lookup(kind)
+	if err != nil {
+		return nil, err
+	}
+	return reg.New(ctx, sourceSpec(cfg, logger))
 }
 
 func specFor(name string, sc config.Sink, logger *slog.Logger) sink.Spec {

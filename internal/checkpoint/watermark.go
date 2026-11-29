@@ -2,27 +2,28 @@ package checkpoint
 
 import "sync"
 
-// Watermark tracks events by sequence number. An LSN is acknowledgeable once
-// every event submitted before its commit has finished.
-type Watermark struct {
+// Watermark tracks events by sequence number. A commit position is
+// acknowledgeable once every event submitted before it has finished. It never
+// compares positions, only the order commits arrive in.
+type Watermark[P any] struct {
 	mu      sync.Mutex
 	next    uint64
 	low     uint64
 	done    map[uint64]struct{}
-	commits []commit
-	acked   uint64
+	commits []commit[P]
+	acked   P
 }
 
-type commit struct {
+type commit[P any] struct {
 	boundary uint64
-	lsn      uint64
+	pos      P
 }
 
-func New() *Watermark {
-	return &Watermark{done: map[uint64]struct{}{}}
+func New[P any]() *Watermark[P] {
+	return &Watermark[P]{done: map[uint64]struct{}{}}
 }
 
-func (w *Watermark) Begin() uint64 {
+func (w *Watermark[P]) Begin() uint64 {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	seq := w.next
@@ -30,7 +31,7 @@ func (w *Watermark) Begin() uint64 {
 	return seq
 }
 
-func (w *Watermark) Done(seq uint64) {
+func (w *Watermark[P]) Done(seq uint64) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.done[seq] = struct{}{}
@@ -44,17 +45,17 @@ func (w *Watermark) Done(seq uint64) {
 }
 
 // Commit marks a transaction boundary: everything begun so far belongs to it.
-func (w *Watermark) Commit(lsn uint64) {
+func (w *Watermark[P]) Commit(pos P) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.commits = append(w.commits, commit{boundary: w.next, lsn: lsn})
+	w.commits = append(w.commits, commit[P]{boundary: w.next, pos: pos})
 }
 
-func (w *Watermark) Ack() uint64 {
+func (w *Watermark[P]) Ack() P {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for len(w.commits) > 0 && w.commits[0].boundary <= w.low {
-		w.acked = w.commits[0].lsn
+		w.acked = w.commits[0].pos
 		w.commits = w.commits[1:]
 	}
 	return w.acked

@@ -7,39 +7,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tomiwa-a/mirror/internal/config"
-	"github.com/tomiwa-a/mirror/internal/source/postgres"
+	"github.com/tomiwa-a/mirror/internal/source"
 )
 
-const starterConfig = `version: "1"
-
-source:
-  postgres:
-    dsn: "${DATABASE_URL}"
-    slot: mirror_slot
-    publication: mirror_pub
-    tables: [public.mirror_outbox]
-    start_at: now
-  outbox:
-    table: public.mirror_outbox
-
-sinks:
-  events:
-    type: nats
-    url: "${NATS_URL}"
-    stream: EVENTS
-
-routes:
-  - match: { event_type: "*" }
-    sink: events
-
-dlq:
-  path: ./mirror-dlq.db
-`
-
 func newInitCmd() *cobra.Command {
-	var dsn string
-	var configPath string
+	var dsn, configPath, kind string
 	var force bool
 
 	cmd := &cobra.Command{
@@ -49,6 +21,10 @@ func newInitCmd() *cobra.Command {
 			if dsn == "" {
 				return errors.New("--dsn is required")
 			}
+			reg, err := source.Lookup(kind)
+			if err != nil {
+				return err
+			}
 
 			if _, err := os.Stat(configPath); err == nil && !force {
 				return fmt.Errorf("%s already exists; pass --force to overwrite", configPath)
@@ -56,27 +32,18 @@ func newInitCmd() *cobra.Command {
 				return err
 			}
 
-			ctx := cmd.Context()
-			client, err := postgres.Connect(ctx, postgres.Config{
-				DSN:         dsn,
-				Publication: "mirror_pub",
-				OutboxTable: "public.mirror_outbox",
-				Columns:     config.DefaultColumns(),
-			})
+			result, err := reg.Init(cmd.Context(), dsn)
 			if err != nil {
 				return err
 			}
-			defer client.Close(ctx)
-
-			if err := client.Init(ctx); err != nil {
-				return err
-			}
-			if err := os.WriteFile(configPath, []byte(starterConfig), 0o600); err != nil {
+			if err := os.WriteFile(configPath, []byte(result.Config), 0o600); err != nil {
 				return err
 			}
 
 			out := cmd.OutOrStdout()
-			fmt.Fprintln(out, "created public.mirror_outbox and publication mirror_pub")
+			for _, line := range result.Summary {
+				fmt.Fprintln(out, line)
+			}
 			fmt.Fprintf(out, "wrote %s\n\n", configPath)
 			fmt.Fprintf(out, "next:\n  export DATABASE_URL=... NATS_URL=...\n  mirror validate %s\n  mirror run --config %s --dry-run\n",
 				configPath, configPath)
@@ -84,7 +51,8 @@ func newInitCmd() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&dsn, "dsn", "", "Postgres DSN")
+	cmd.Flags().StringVar(&dsn, "dsn", "", "connection string with rights to create the outbox")
+	cmd.Flags().StringVar(&kind, "type", "postgres", "source type")
 	cmd.Flags().StringVar(&configPath, "config", "mirror.yaml", "config file to write")
 	cmd.Flags().BoolVar(&force, "force", false, "overwrite an existing config")
 	return cmd

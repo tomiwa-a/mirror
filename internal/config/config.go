@@ -23,20 +23,24 @@ type Config struct {
 }
 
 type Source struct {
-	Postgres Postgres `yaml:"postgres"`
-	Outbox   Outbox   `yaml:"outbox"`
+	Outbox Outbox `yaml:"outbox"`
+	// Exactly one key naming a source type, holding that source's own settings.
+	Types map[string]map[string]any `yaml:",inline"`
 }
 
-type Postgres struct {
-	DSN         string   `yaml:"dsn"`
-	Slot        string   `yaml:"slot"`
-	Publication string   `yaml:"publication"`
-	Tables      []string `yaml:"tables"`
-	StartAt     string   `yaml:"start_at"`
+// Kind returns the configured source type and its raw settings.
+func (s Source) Kind() (string, map[string]any, bool) {
+	if len(s.Types) != 1 {
+		return "", nil, false
+	}
+	for kind, settings := range s.Types {
+		return kind, settings, true
+	}
+	return "", nil, false
 }
 
 type Outbox struct {
-	Table   string            `yaml:"table"`
+	Table   string            `yaml:"table"` // empty means the source's default
 	Columns map[string]string `yaml:"columns"`
 }
 
@@ -62,6 +66,8 @@ type Match struct {
 
 type Checkpoint struct {
 	Interval string `yaml:"interval"`
+	// Path is the file sources that keep their own position write to.
+	Path string `yaml:"path"`
 }
 
 type DLQ struct {
@@ -122,17 +128,14 @@ func (c *Config) applyDefaults() {
 	if c.Workers == 0 {
 		c.Workers = 8
 	}
-	if c.Source.Postgres.StartAt == "" {
-		c.Source.Postgres.StartAt = "now"
-	}
-	if c.Source.Outbox.Table == "" {
-		c.Source.Outbox.Table = "public.mirror_outbox"
-	}
 	if len(c.Source.Outbox.Columns) == 0 {
 		c.Source.Outbox.Columns = DefaultColumns()
 	}
 	if c.Checkpoint.Interval == "" {
 		c.Checkpoint.Interval = "1s"
+	}
+	if c.Checkpoint.Path == "" {
+		c.Checkpoint.Path = "./mirror-checkpoint.db"
 	}
 	if c.Log.Level == "" {
 		c.Log.Level = "info"

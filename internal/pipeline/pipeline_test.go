@@ -99,8 +99,8 @@ func TestFailedAggregateDoesNotBlockOthers(t *testing.T) {
 	for i := range 100 {
 		submit(t, p, ev(fmt.Sprintf("a%d", i%10), i))
 	}
-	p.Commit(1000)
-	waitFor(t, "watermark", func() bool { return p.Ack() == 1000 })
+	p.Commit("1000")
+	waitFor(t, "watermark", func() bool { return p.Ack() == "1000" })
 
 	entries, _ := store.List(context.Background(), "")
 	if len(entries) != 10 {
@@ -148,8 +148,8 @@ func TestRetries(t *testing.T) {
 
 			e := ev("a1", 1)
 			submit(t, p, e)
-			p.Commit(10)
-			waitFor(t, "watermark", func() bool { return p.Ack() == 10 })
+			p.Commit("10")
+			waitFor(t, "watermark", func() bool { return p.Ack() == "10" })
 
 			if got := s.Attempts(e.ID); got != tt.wantAttempts {
 				t.Errorf("attempts = %d, want %d", got, tt.wantAttempts)
@@ -186,8 +186,8 @@ func TestBackpressure(t *testing.T) {
 
 			close(gate)
 			submit(t, p, tt.evs[2])
-			p.Commit(10)
-			waitFor(t, "drain", func() bool { return p.Ack() == 10 })
+			p.Commit("10")
+			waitFor(t, "drain", func() bool { return p.Ack() == "10" })
 		})
 	}
 }
@@ -198,10 +198,10 @@ func TestUnroutedEventsAreDeadLettered(t *testing.T) {
 	p := start(t, Options{}, "invoice.*", s, store)
 
 	submit(t, p, ev("a1", 1))
-	p.Commit(5)
+	p.Commit("5")
 
-	if got := p.Ack(); got != 5 {
-		t.Fatalf("ack = %d, want 5", got)
+	if got := p.Ack(); got != "5" {
+		t.Fatalf("ack = %q, want 5", got)
 	}
 	entries, _ := store.List(context.Background(), "")
 	if len(entries) != 1 || entries[0].Sink != Unrouted || p.Unrouted() != 1 {
@@ -218,11 +218,11 @@ func TestDeadLetterFailureHaltsWithoutAdvancing(t *testing.T) {
 	p := start(t, Options{}, "*", s, store)
 
 	submit(t, p, ev("a1", 1))
-	p.Commit(10)
+	p.Commit("10")
 	waitFor(t, "failure", func() bool { return p.Err() != nil })
 
-	if got := p.Ack(); got != 0 {
-		t.Fatalf("ack = %d, want 0: an event was lost", got)
+	if got := p.Ack(); got != "" {
+		t.Fatalf("ack = %q, want 0: an event was lost", got)
 	}
 	if err := p.Submit(context.Background(), ev("a2", 2)); err == nil {
 		t.Fatal("Submit succeeded after a fatal error")
@@ -236,8 +236,8 @@ func TestIdleLanesAreEvicted(t *testing.T) {
 	for i := range 50 {
 		submit(t, p, ev(fmt.Sprintf("a%d", i), i))
 	}
-	p.Commit(10)
-	waitFor(t, "drain", func() bool { return p.Ack() == 10 })
+	p.Commit("10")
+	waitFor(t, "drain", func() bool { return p.Ack() == "10" })
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -251,11 +251,11 @@ func TestSinkPanicHaltsWithoutAdvancing(t *testing.T) {
 	p := start(t, Options{}, "*", s, &memStore{})
 
 	submit(t, p, ev("a1", 1))
-	p.Commit(10)
+	p.Commit("10")
 	waitFor(t, "failure", func() bool { return p.Err() != nil })
 
-	if got := p.Ack(); got != 0 {
-		t.Fatalf("ack = %d, want 0: the panicking event must stay pending", got)
+	if got := p.Ack(); got != "" {
+		t.Fatalf("ack = %q, want 0: the panicking event must stay pending", got)
 	}
 }
 
@@ -276,8 +276,8 @@ func TestFanOutDeadLettersOnlyTheFailingSink(t *testing.T) {
 	t.Cleanup(p.Stop)
 
 	submit(t, p, ev("a1", 1), ev("a2", 2))
-	p.Commit(10)
-	waitFor(t, "watermark", func() bool { return p.Ack() == 10 })
+	p.Commit("10")
+	waitFor(t, "watermark", func() bool { return p.Ack() == "10" })
 
 	if got := len(good.Delivered()); got != 2 {
 		t.Errorf("good sink delivered %d events, want 2", got)
@@ -307,12 +307,12 @@ func TestWatermarkWaitsForEveryFanOutDelivery(t *testing.T) {
 	t.Cleanup(p.Stop)
 
 	submit(t, p, ev("a1", 1))
-	p.Commit(10)
+	p.Commit("10")
 	waitFor(t, "fast delivery", func() bool { return len(fast.Delivered()) == 1 })
 
-	if got := p.Ack(); got != 0 {
-		t.Fatalf("ack = %d while the slow sink is still holding the event", got)
+	if got := p.Ack(); got != "" {
+		t.Fatalf("ack = %q while the slow sink is still holding the event", got)
 	}
 	close(gate)
-	waitFor(t, "watermark", func() bool { return p.Ack() == 10 })
+	waitFor(t, "watermark", func() bool { return p.Ack() == "10" })
 }

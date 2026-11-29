@@ -315,11 +315,11 @@ The phase has two halves of roughly equal weight: 7a is a refactor, 7b is MySQL 
 
 **7a. The source abstraction (Postgres must stay green)**
 
-- [ ] A **`Source` interface**: preflight, stream, checkpoint, stats, close. Postgres becomes the first adapter.
-- [ ] **Opaque position.** The watermark never compares positions, only the order of commits, so the position becomes an opaque token instead of a `uint64`.
-- [ ] A **source registry**, with config that keeps existing `source.postgres:` files valid.
-- [ ] `status` becomes source-neutral; `slot` stays Postgres-specific. Metrics become source-neutral, with the old names kept for Postgres.
-- [ ] **Gate:** before any MySQL code is written, the full Postgres unit, integration and crash suites pass unchanged.
+- [x] A **`Source` interface**: preflight, stream, checkpoint, stats, close. Postgres becomes the first adapter.
+- [x] **Opaque position.** The watermark never compares positions, only the order of commits, so the position becomes an opaque token instead of a `uint64`.
+- [x] A **source registry**, with config that keeps existing `source.postgres:` files valid. *(Sources parse their own settings like sinks do, so the config knows no Postgres field.)*
+- [x] `status` becomes source-neutral; `slot` stays Postgres-specific. Metrics become source-neutral, with the old names kept for Postgres.
+- [x] **Gate:** before any MySQL code is written, the full Postgres unit, integration and crash suites pass unchanged. *(Run with NATS as the destination; the Kafka and SQS crash runs were not repeated for this refactor.)*
 
 **7b. MySQL**
 

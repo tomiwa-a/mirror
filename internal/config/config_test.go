@@ -76,27 +76,6 @@ func TestUnknownRouteSink(t *testing.T) {
 	}
 }
 
-func TestBadStartAt(t *testing.T) {
-	_, err := loadString(t, strings.Replace(baseConfig, "slot: mirror_slot", "slot: mirror_slot\n    start_at: yesterday", 1))
-	if err == nil || !strings.Contains(err.Error(), "start_at") {
-		t.Fatalf("expected start_at error, got %v", err)
-	}
-}
-
-func TestPublicationRequired(t *testing.T) {
-	_, err := loadString(t, strings.Replace(baseConfig, "    publication: mirror_pub\n", "", 1))
-	if err == nil || !strings.Contains(err.Error(), "publication: required") {
-		t.Fatalf("expected publication error, got %v", err)
-	}
-}
-
-func TestOutboxMustBePublished(t *testing.T) {
-	_, err := loadString(t, strings.Replace(baseConfig, "tables: [public.mirror_outbox]", "tables: [public.other]", 1))
-	if err == nil || !strings.Contains(err.Error(), "must include the outbox table") {
-		t.Fatalf("expected outbox coverage error, got %v", err)
-	}
-}
-
 func TestDefaults(t *testing.T) {
 	cfg, err := loadString(t, baseConfig)
 	if err != nil {
@@ -111,8 +90,8 @@ func TestDefaults(t *testing.T) {
 	if cfg.Log.Format != "json" {
 		t.Errorf("format = %q, want json", cfg.Log.Format)
 	}
-	if cfg.Source.Postgres.StartAt != "now" {
-		t.Errorf("start_at = %q, want now", cfg.Source.Postgres.StartAt)
+	if cfg.Checkpoint.Path == "" {
+		t.Error("checkpoint path has no default")
 	}
 }
 
@@ -142,5 +121,22 @@ func TestSinkSettingsAreKeptForTheSink(t *testing.T) {
 	}
 	if _, shared := cfg.Sinks["events"].Settings["type"]; shared {
 		t.Fatal("shared keys leaked into the sink's own settings")
+	}
+}
+
+func TestExactlyOneSourceIsRequired(t *testing.T) {
+	none := strings.Replace(baseConfig, "  postgres:", "  nothing: {}\n  postgres:", 1)
+	_, err := loadString(t, none)
+	if err == nil || !strings.Contains(err.Error(), "exactly one source type") {
+		t.Fatalf("two sources: err = %v", err)
+	}
+
+	cfg, err := loadString(t, baseConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind, settings, ok := cfg.Source.Kind()
+	if !ok || kind != "postgres" || settings["slot"] != "mirror_slot" {
+		t.Fatalf("Kind() = %q, %v, %v", kind, settings, ok)
 	}
 }

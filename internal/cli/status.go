@@ -14,7 +14,6 @@ import (
 
 	"github.com/tomiwa-a/mirror/internal/dlq"
 	"github.com/tomiwa-a/mirror/internal/observability"
-	"github.com/tomiwa-a/mirror/internal/source/postgres"
 )
 
 type runtimeStatus struct {
@@ -30,7 +29,7 @@ func newStatusCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "status",
-		Short: "Show the slot, dead-letter depth, and live counters",
+		Short: "Show the source position, dead-letter depth, and live counters",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := loadConfig(configPath)
 			if err != nil {
@@ -39,17 +38,17 @@ func newStatusCmd() *cobra.Command {
 			ctx := cmd.Context()
 			out := cmd.OutOrStdout()
 
-			client, err := postgres.Connect(ctx, postgresConfig(cfg))
+			src, err := newSource(ctx, cfg, nil)
 			if err != nil {
 				return err
 			}
-			defer client.Close(ctx)
+			defer closeSource(ctx, src)
 
-			stats, err := client.SlotStats(ctx)
+			stats, err := src.Stats(ctx)
 			if err != nil {
 				return err
 			}
-			printSlot(out, cfg.Source.Postgres.Slot, stats)
+			printStats(out, src.Kind(), stats)
 
 			store, err := dlq.Open(cfg.DLQ.Path)
 			if err != nil {
@@ -72,18 +71,6 @@ func newStatusCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVarP(&configPath, "config", "c", "mirror.yaml", "config file")
 	return cmd
-}
-
-func printSlot(w io.Writer, name string, s postgres.SlotStats) {
-	if !s.Exists {
-		fmt.Fprintf(w, "slot        %s does not exist yet\n", name)
-		return
-	}
-	behind := int64(s.CurrentLSN) - int64(s.ConfirmedFlush)
-	fmt.Fprintf(w, "slot        %s active=%t wal_status=%s\n", name, s.Active, s.WALStatus)
-	fmt.Fprintf(w, "position    confirmed %s, current %s (%s behind)\n",
-		s.ConfirmedFlush, s.CurrentLSN, humanBytes(behind))
-	fmt.Fprintf(w, "retained    %s of WAL held by the slot\n", humanBytes(s.RetainedBytes))
 }
 
 func printDepth(w io.Writer, depth map[string]int) {

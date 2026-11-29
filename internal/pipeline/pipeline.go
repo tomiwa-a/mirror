@@ -15,6 +15,7 @@ import (
 	"github.com/tomiwa-a/mirror/internal/failpoint"
 	"github.com/tomiwa-a/mirror/internal/router"
 	"github.com/tomiwa-a/mirror/internal/sink"
+	"github.com/tomiwa-a/mirror/internal/source"
 )
 
 const Unrouted = "(unrouted)"
@@ -71,7 +72,7 @@ type Pipeline struct {
 	targets map[string]Target
 	store   dlq.Store
 	obs     Observer
-	wm      *checkpoint.Watermark
+	wm      *checkpoint.Watermark[source.Position]
 
 	mu      sync.Mutex
 	lanes   map[string]*lane
@@ -103,7 +104,7 @@ func New(opts Options, r *router.Router, targets map[string]Target, store dlq.St
 		router:  r,
 		targets: targets,
 		store:   store,
-		wm:      checkpoint.New(),
+		wm:      checkpoint.New[source.Position](),
 		lanes:   map[string]*lane{},
 		space:   make(chan struct{}),
 		ready:   make(chan *lane, opts.MaxBuffered),
@@ -126,10 +127,10 @@ func (p *Pipeline) Stop() {
 	p.wg.Wait()
 }
 
-func (p *Pipeline) Commit(lsn uint64) { p.wm.Commit(lsn) }
-func (p *Pipeline) Ack() uint64       { return p.wm.Ack() }
-func (p *Pipeline) Unrouted() int64   { return p.unrouted.Load() }
-func (p *Pipeline) Buffered() int     { return len(p.slots) }
+func (p *Pipeline) Commit(pos source.Position) { p.wm.Commit(pos) }
+func (p *Pipeline) Ack() source.Position       { return p.wm.Ack() }
+func (p *Pipeline) Unrouted() int64            { return p.unrouted.Load() }
+func (p *Pipeline) Buffered() int              { return len(p.slots) }
 
 func (p *Pipeline) Lanes() int {
 	p.mu.Lock()

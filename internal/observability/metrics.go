@@ -1,12 +1,15 @@
 package observability
 
 import (
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/tomiwa-a/mirror/internal/event"
+	"github.com/tomiwa-a/mirror/internal/source"
 )
 
 type SinkCounts struct {
@@ -23,6 +26,10 @@ type Metrics struct {
 	dlqDepth   *prometheus.GaugeVec
 	retained   prometheus.Gauge
 	checkpoint prometheus.Gauge
+
+	sourceRetained prometheus.Gauge
+	sourceBehind   prometheus.Gauge
+	purgeHeadroom  prometheus.Gauge
 
 	mu     sync.Mutex
 	counts map[string]SinkCounts
@@ -55,7 +62,16 @@ func NewMetrics() *Metrics {
 			Name: "mirror_checkpoint_lsn", Help: "Last LSN confirmed to Postgres, as a number.",
 		}),
 	}
-	m.registry.MustRegister(m.published, m.failed, m.latency, m.lag, m.dlqDepth, m.retained, m.checkpoint)
+	m.sourceRetained = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "mirror_source_retained_bytes", Help: "Change log the source holds back for Mirror.",
+	})
+	m.sourceBehind = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "mirror_source_behind_bytes", Help: "Bytes between Mirror's position and the end of the source's log.",
+	})
+	m.purgeHeadroom = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "mirror_source_purge_headroom_files", Help: "Log files that could still be purged before Mirror's position is lost (MySQL).",
+	})
+	m.registry.MustRegister(m.sourceRetained, m.sourceBehind, m.purgeHeadroom, m.published, m.failed, m.latency, m.lag, m.dlqDepth, m.retained, m.checkpoint)
 	return m
 }
 
@@ -88,9 +104,36 @@ func (m *Metrics) SetDLQDepth(depth map[string]int) {
 	}
 }
 
-func (m *Metrics) SetSlot(retainedBytes int64, confirmedLSN uint64) {
-	m.retained.Set(float64(retainedBytes))
-	m.checkpoint.Set(float64(confirmedLSN))
+// SetSource publishes the source's own view. The Postgres-specific names stay
+// so existing dashboards and alerts keep working.
+func (m *Metrics) SetSource(kind string, st source.Stats) {
+	if st.RetainedBytes >= 0 {
+		m.sourceRetained.Set(float64(st.RetainedBytes))
+	}
+	if st.BehindBytes >= 0 {
+		m.sourceBehind.Set(float64(st.BehindBytes))
+	}
+	if st.PurgeHeadroom >= 0 {
+		m.purgeHeadroom.Set(float64(st.PurgeHeadroom))
+	}
+	if kind == "postgres" {
+		m.retained.Set(float64(max(st.RetainedBytes, 0)))
+		m.checkpoint.Set(float64(lsnNumber(string(st.Confirmed))))
+	}
+}
+
+// lsnNumber turns a Postgres "X/Y" position into the number Postgres compares.
+func lsnNumber(pos string) uint64 {
+	hi, lo, ok := strings.Cut(pos, "/")
+	if !ok {
+		return 0
+	}
+	h, err1 := strconv.ParseUint(hi, 16, 32)
+	l, err2 := strconv.ParseUint(lo, 16, 32)
+	if err1 != nil || err2 != nil {
+		return 0
+	}
+	return h<<32 | l
 }
 
 func (m *Metrics) Counts() map[string]SinkCounts {

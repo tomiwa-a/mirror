@@ -4,13 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"regexp"
-	"slices"
 	"strings"
 	"time"
 )
-
-var lsnPattern = regexp.MustCompile(`^lsn:[0-9A-Fa-f]+/[0-9A-Fa-f]+$`)
 
 func (c *Config) Validate() error {
 	var errs []error
@@ -22,26 +18,8 @@ func (c *Config) Validate() error {
 		fail("version: must be \"1\"")
 	}
 
-	pg := c.Source.Postgres
-	if pg.DSN == "" {
-		fail("source.postgres.dsn: required")
-	}
-	if pg.Slot == "" {
-		fail("source.postgres.slot: required")
-	}
-	if pg.Publication == "" {
-		fail("source.postgres.publication: required")
-	}
-	if len(pg.Tables) == 0 {
-		fail("source.postgres.tables: at least one table is required")
-	}
-	if pg.StartAt != "now" && !lsnPattern.MatchString(pg.StartAt) {
-		fail(`source.postgres.start_at: must be "now" or "lsn:<hex>/<hex>"`)
-	}
-	if c.Source.Outbox.Table == "" {
-		fail("source.outbox.table: required")
-	} else if len(pg.Tables) > 0 && !slices.Contains(pg.Tables, c.Source.Outbox.Table) {
-		fail("source.postgres.tables: must include the outbox table %s", c.Source.Outbox.Table)
+	if len(c.Source.Types) != 1 {
+		fail("source: exactly one source type is required, found %d", len(c.Source.Types))
 	}
 	for role, column := range c.Source.Outbox.Columns {
 		if strings.TrimSpace(column) == "" {
