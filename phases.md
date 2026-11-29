@@ -254,7 +254,7 @@ These were defaults proposed during planning. Change them here, in this file, be
 | 12 | **MySQL keeps its own checkpoint** in a local SQLite file, written after the sink ack. This replaces "the slot is the only checkpoint" for MySQL only. | Phase 7 |
 | 13 | **MariaDB is best-effort**: run in CI, not a supported-and-guaranteed target. | Phase 7 |
 | 14 | **Snapshot / existing-table adoption stays unscheduled.** It is the biggest remaining adoption blocker and the prerequisite for table sync; revisit after Phase 7. | Later |
-| 15 | **No build tags for now.** Every connector is compiled in; binary size is measured and recorded each phase, and slim builds are revisited if it hurts. | All |
+| 15 | **Optional connectors are build-tagged.** Each registers from its own file marked `!slim`; `-tags slim` builds the core only (Postgres, NATS, webhook). The default release includes every connector except Pub/Sub, which measured at +10 MB alone and +23 MB in a full build (it pulls in gRPC and protobuf); Pub/Sub is added with `-tags pubsub`, and Phase 9 confirms that with real numbers. Sizes are recorded every phase. | All |
 
 ---
 
@@ -274,6 +274,7 @@ These were defaults proposed during planning. Change them here, in this file, be
 - [ ] **The sink contract**, written in `docs/writing-a-sink.md`: block until the destination confirms; return a *permanent* error for anything that can never succeed; set the event id and ordering key; honour context cancellation; be safe to call concurrently.
 - [ ] **Conformance suite** (`sinktest`): delivery, retryable vs permanent classification, cancellation, concurrency, oversize messages. A sink that fails it does not ship.
 - [ ] **Sink template** and a worked example, so a new sink is roughly 50 lines.
+- [ ] **Build tags** (decision 15): optional connectors register from `!slim` files, so `go build -tags slim` produces a core-only binary. CI builds both variants, runs the tests that apply to each, and prints their sizes.
 - [ ] **`mirror sink test <name>`**: by default checks connection, credentials and that the topic or queue exists. `--send` sends a clearly marked probe event, so nobody's production consumers are surprised.
 
 **Fan-out**
@@ -296,7 +297,7 @@ These were defaults proposed during planning. Change them here, in this file, be
 - [ ] One event routed to two sinks with one failing: the failing one is dead-lettered, the other delivers, the watermark advances.
 - [ ] `mirror sink test` catches wrong credentials and a missing topic.
 - [ ] Following only `docs/writing-a-sink.md`, a new sink is added by changing only its own package and one registration line.
-- [ ] Binary size is measured and recorded.
+- [ ] The slim and default builds both pass the suites that apply to them, and their sizes are recorded.
 
 **Size:** L.
 
@@ -405,6 +406,7 @@ ClickHouse receives events and does the adding-up itself with SQL. Mirror does n
 - [ ] **Google Pub/Sub:** ordering keys, tested against the emulator.
 - [ ] **Redis Streams:** `XADD` with the event id as a field, no unsafe trimming by default, TLS and ACL.
 - [ ] **stdout and file sink** (JSON lines) for local development.
+- [ ] **`exec` sink**: pipe each event as a JSON line to a command's stdin; exit 0 means delivered. An escape hatch for anything we do not ship, with a concurrency limit and a timeout.
 - [ ] **Only if there is demand:** Kinesis, EventBridge, Azure Service Bus.
 - [ ] README connector table and a "choosing a sink" comparison.
 
@@ -414,7 +416,7 @@ ClickHouse receives events and does the adding-up itself with SQL. Mirror does n
 - [ ] Each sink's addition touches only its own package and one registration line, checked from the git diff.
 - [ ] Each sink has a compose demo and a docs page.
 - [ ] Someone who did not write the project follows `docs/writing-a-sink.md` and delivers a working sink, or the document is fixed until they can.
-- [ ] Binary size is re-measured and recorded.
+- [ ] Binary size is re-measured; Pub/Sub stays behind `-tags pubsub` unless the real numbers say otherwise.
 
 **Size:** M for four sinks, because the foundation does the hard work.
 
@@ -426,7 +428,8 @@ ClickHouse receives events and does the adding-up itself with SQL. Mirror does n
 - **Trigger helper** that writes row changes into the outbox.
 - **Table sync** into a warehouse.
 - **MongoDB and SQL Server** as sources.
-- **Out-of-process plugins** over gRPC, so connectors need not be compiled in.
+- **Custom builder** (`mirror build --with <module>`): compiles community connectors that live in other repositories into one binary. The registry already makes this possible; the builder is a thin wrapper over `go build`.
+- **Out-of-process plugins** over gRPC or stdio, so non-Go connectors can be installed without rebuilding. Deferred because the acknowledgement guarantee has to survive a process boundary; revisit once someone needs it.
 
 ---
 
