@@ -34,14 +34,14 @@ func (c *Client) Preflight(ctx context.Context) ([]Check, error) {
 	}
 
 	var walLevel string
-	if err := c.db.QueryRow(ctx, "SHOW wal_level").Scan(&walLevel); err != nil {
+	if err := c.pg().QueryRow(ctx, "SHOW wal_level").Scan(&walLevel); err != nil {
 		return nil, err
 	}
 	add("wal_level", walLevel == "logical", false, walLevel)
 
 	var user string
 	var canReplicate bool
-	if err := c.db.QueryRow(ctx,
+	if err := c.pg().QueryRow(ctx,
 		`SELECT current_user, rolreplication OR rolsuper FROM pg_roles WHERE rolname = current_user`).
 		Scan(&user, &canReplicate); err != nil {
 		return nil, err
@@ -74,7 +74,7 @@ func (c *Client) Preflight(ctx context.Context) ([]Check, error) {
 
 	schema, table := splitTable(c.cfg.OutboxTable)
 	columns := map[string]bool{}
-	rows, err := c.db.Query(ctx,
+	rows, err := c.pg().Query(ctx,
 		`SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2`,
 		schema, table)
 	if err != nil {
@@ -111,19 +111,19 @@ func (c *Client) Preflight(ctx context.Context) ([]Check, error) {
 	}
 
 	var maxSlotsText string
-	if err := c.db.QueryRow(ctx, "SHOW max_replication_slots").Scan(&maxSlotsText); err != nil {
+	if err := c.pg().QueryRow(ctx, "SHOW max_replication_slots").Scan(&maxSlotsText); err != nil {
 		return nil, err
 	}
 	maxSlots, _ := strconv.Atoi(maxSlotsText)
 
 	var used int
-	if err := c.db.QueryRow(ctx, `SELECT count(*) FROM pg_replication_slots`).Scan(&used); err != nil {
+	if err := c.pg().QueryRow(ctx, `SELECT count(*) FROM pg_replication_slots`).Scan(&used); err != nil {
 		return nil, err
 	}
 	add("slot capacity", used < maxSlots, used >= maxSlots, fmt.Sprintf("%d/%d used", used, maxSlots))
 
 	var walCap string
-	if err := c.db.QueryRow(ctx, "SHOW max_slot_wal_keep_size").Scan(&walCap); err != nil {
+	if err := c.pg().QueryRow(ctx, "SHOW max_slot_wal_keep_size").Scan(&walCap); err != nil {
 		return nil, err
 	}
 	if walCap == "-1" {
@@ -134,7 +134,7 @@ func (c *Client) Preflight(ctx context.Context) ([]Check, error) {
 
 	var active bool
 	var confirmed, walStatus string
-	err = c.db.QueryRow(ctx,
+	err = c.pg().QueryRow(ctx,
 		`SELECT active, coalesce(confirmed_flush_lsn::text, ''), coalesce(wal_status, '')
 		 FROM pg_replication_slots WHERE slot_name = $1`,
 		c.cfg.Slot).Scan(&active, &confirmed, &walStatus)

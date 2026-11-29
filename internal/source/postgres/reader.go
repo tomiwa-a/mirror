@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -11,7 +12,11 @@ import (
 	"github.com/jackc/pgx/v5/pgproto3"
 
 	"github.com/tomiwa-a/mirror/internal/event"
+	"github.com/tomiwa-a/mirror/internal/failpoint"
 )
+
+// ErrDecode marks a protocol or mapping failure. Reconnecting cannot fix it.
+var ErrDecode = errors.New("decode failure")
 
 const defaultStatusInterval = 10 * time.Second
 
@@ -126,12 +131,13 @@ func (r *Reader) receive(ctx context.Context, repl *pgconn.PgConn, h Handler, st
 		}
 		result, err := r.decoder.Decode(xld.WALData, xld.WALStart)
 		if err != nil {
-			return false, fmt.Errorf("decode at %s: %w", xld.WALStart, err)
+			return false, fmt.Errorf("decode at %s: %w: %w", xld.WALStart, ErrDecode, err)
 		}
 		if result.Event != nil {
 			if err := h.Submit(ctx, *result.Event); err != nil {
 				return false, err
 			}
+			failpoint.Hit(failpoint.MidTransaction)
 		}
 		if result.Committed {
 			h.Commit(uint64(result.CommitLSN))

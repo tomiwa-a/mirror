@@ -1,0 +1,5 @@
+# Used by goreleaser: the binary is prebuilt, so this stage only packages it.
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY mirror /mirror
+USER nonroot
+ENTRYPOINT ["/mirror"]

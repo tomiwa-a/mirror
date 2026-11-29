@@ -12,6 +12,7 @@ import (
 	"github.com/tomiwa-a/mirror/internal/checkpoint"
 	"github.com/tomiwa-a/mirror/internal/dlq"
 	"github.com/tomiwa-a/mirror/internal/event"
+	"github.com/tomiwa-a/mirror/internal/failpoint"
 	"github.com/tomiwa-a/mirror/internal/router"
 	"github.com/tomiwa-a/mirror/internal/sink"
 )
@@ -262,10 +263,20 @@ func (p *Pipeline) pop(l *lane) item {
 }
 
 func (p *Pipeline) process(name string, it item) {
+	// A panicking sink must not take the process down mid-delivery: stop
+	// cleanly instead, leaving the event unfinished so the slot replays it.
+	defer func() {
+		if r := recover(); r != nil {
+			p.fail(fmt.Errorf("panic delivering %s to %s: %v", it.ev.ID, name, r))
+		}
+	}()
+
 	t := p.targets[name]
+	failpoint.Hit(failpoint.BeforePublish)
 	res, err := sink.Deliver(p.ctx, t.Sink, t.Retry, it.ev)
 	switch {
 	case err == nil:
+		failpoint.Hit(failpoint.AfterPublish)
 		p.obs.Sent(name, it.ev, res.Took)
 	case p.ctx.Err() != nil:
 		return
@@ -279,6 +290,7 @@ func (p *Pipeline) process(name string, it item) {
 		if sink.IsPermanent(err) {
 			reason = "permanent"
 		}
+		failpoint.Hit(failpoint.AfterDLQ)
 		p.obs.DeadLettered(name, it.ev, reason)
 	}
 	p.wm.Done(it.seq)

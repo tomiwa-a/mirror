@@ -37,7 +37,7 @@ func buildSinks(ctx context.Context, cfg *config.Config, logger *slog.Logger) (m
 		case "nats":
 			window, _ := time.ParseDuration(sc.DuplicateWindow)
 			s, err := nats.New(ctx, nats.Config{
-				Name: name, URL: sc.URL, User: sc.User, Password: sc.Password,
+				Name: name, URL: sc.URL, User: sc.User, Password: sc.Password, NKeySeed: sc.NKeySeed,
 				Stream: sc.Stream, SubjectPrefix: sc.SubjectPrefix, DuplicateWindow: window,
 			}, logger)
 			if err != nil {

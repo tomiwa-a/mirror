@@ -1,10 +1,12 @@
 package postgres
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pglogrepl"
@@ -66,7 +68,15 @@ func (d *Decoder) Decode(data []byte, lsn pglogrepl.LSN) (Result, error) {
 		return Result{}, errors.New("empty replication message")
 	}
 
-	msg, err := pglogrepl.Parse(data)
+	// Truncate, origin, type and logical messages carry nothing we deliver, and
+	// pglogrepl sizes allocations from their unvalidated counts.
+	if !strings.ContainsRune("BCRIUD", rune(data[0])) {
+		return Result{}, nil
+	}
+	if err := checkFrame(data); err != nil {
+		return Result{}, err
+	}
+	msg, err := parse(data)
 	if err != nil {
 		return Result{}, err
 	}
@@ -93,6 +103,79 @@ func (d *Decoder) Decode(data []byte, lsn pglogrepl.LSN) (Result, error) {
 	}
 
 	return Result{}, nil
+}
+
+// checkFrame validates the length fields of row messages before pglogrepl
+// sees them. The library allocates a buffer of the declared size before
+// checking it against the frame, so a corrupt length could request gigabytes.
+func checkFrame(data []byte) error {
+	switch data[0] {
+	case 'I', 'U', 'D':
+	default:
+		return nil
+	}
+
+	rest := data[1:]
+	if len(rest) < 4 {
+		return errTruncated
+	}
+	rest = rest[4:] // relation id
+
+	for len(rest) > 0 {
+		tag := rest[0]
+		rest = rest[1:]
+		if tag != 'K' && tag != 'O' && tag != 'N' {
+			return fmt.Errorf("unexpected tuple tag %q", tag)
+		}
+		n, err := tupleSize(rest)
+		if err != nil {
+			return err
+		}
+		rest = rest[n:]
+	}
+	return nil
+}
+
+var errTruncated = errors.New("truncated replication message")
+
+func tupleSize(b []byte) (int, error) {
+	if len(b) < 2 {
+		return 0, errTruncated
+	}
+	columns := int(binary.BigEndian.Uint16(b))
+	pos := 2
+
+	for range columns {
+		if pos >= len(b) {
+			return 0, errTruncated
+		}
+		kind := b[pos]
+		pos++
+		if kind != 't' && kind != 'b' {
+			continue
+		}
+		if len(b)-pos < 4 {
+			return 0, errTruncated
+		}
+		length := int(binary.BigEndian.Uint32(b[pos:]))
+		pos += 4
+		if length > len(b)-pos {
+			return 0, errTruncated
+		}
+		pos += length
+	}
+	return pos, nil
+}
+
+// parse guards against pglogrepl panicking on truncated frames: a malformed
+// message from the wire must surface as an error, never crash the process.
+func parse(data []byte) (msg pglogrepl.Message, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("malformed replication message: %v", r)
+		}
+	}()
+	return pglogrepl.Parse(data)
 }
 
 func (d *Decoder) addRelation(m *pglogrepl.RelationMessage) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -27,8 +28,10 @@ type Config struct {
 
 type Client struct {
 	cfg  Config
-	db   *pgx.Conn
 	repl *pgconn.PgConn
+
+	mu sync.RWMutex
+	db *pgx.Conn
 }
 
 func Connect(ctx context.Context, cfg Config) (*Client, error) {
@@ -61,18 +64,41 @@ func (c *Client) replication(ctx context.Context) (*pgconn.PgConn, error) {
 	return repl, nil
 }
 
-func (c *Client) Close(ctx context.Context) error {
-	if c.repl != nil {
-		_ = c.repl.Close(ctx)
+func (c *Client) pg() *pgx.Conn {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.db
+}
+
+// ReconnectDB replaces the query connection, for use after it has failed.
+func (c *Client) ReconnectDB(ctx context.Context) error {
+	db, err := pgx.Connect(ctx, c.cfg.DSN)
+	if err != nil {
+		return fmt.Errorf("connect: %w", err)
 	}
-	if c.db != nil {
-		return c.db.Close(ctx)
-	}
+	c.mu.Lock()
+	old := c.db
+	c.db = db
+	c.mu.Unlock()
+	_ = old.Close(ctx)
 	return nil
 }
 
+// ResetReplication discards the streaming connection so the next use dials again.
+func (c *Client) ResetReplication(ctx context.Context) {
+	if c.repl != nil {
+		_ = c.repl.Close(ctx)
+		c.repl = nil
+	}
+}
+
+func (c *Client) Close(ctx context.Context) error {
+	c.ResetReplication(ctx)
+	return c.pg().Close(ctx)
+}
+
 func (c *Client) Init(ctx context.Context) error {
-	if _, err := c.db.Exec(ctx, outbox.DDL(c.cfg.OutboxTable)); err != nil {
+	if _, err := c.pg().Exec(ctx, outbox.DDL(c.cfg.OutboxTable)); err != nil {
 		return fmt.Errorf("create outbox: %w", err)
 	}
 	return c.ensurePublication(ctx)
@@ -80,7 +106,7 @@ func (c *Client) Init(ctx context.Context) error {
 
 func (c *Client) ensurePublication(ctx context.Context) error {
 	var exists bool
-	err := c.db.QueryRow(ctx,
+	err := c.pg().QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = $1)`,
 		c.cfg.Publication).Scan(&exists)
 	if err != nil {
@@ -88,7 +114,7 @@ func (c *Client) ensurePublication(ctx context.Context) error {
 	}
 
 	if !exists {
-		_, err := c.db.Exec(ctx, fmt.Sprintf(
+		_, err := c.pg().Exec(ctx, fmt.Sprintf(
 			`CREATE PUBLICATION %s FOR TABLE %s`,
 			outbox.QuoteIdent(c.cfg.Publication),
 			outbox.QuoteIdent(c.cfg.OutboxTable)))
@@ -120,14 +146,14 @@ func quoteLiteral(s string) string {
 
 func (c *Client) publicationTables(ctx context.Context) (map[string]bool, bool, error) {
 	var allTables bool
-	if err := c.db.QueryRow(ctx,
+	if err := c.pg().QueryRow(ctx,
 		`SELECT puballtables FROM pg_publication WHERE pubname = $1`,
 		c.cfg.Publication).Scan(&allTables); err != nil {
 		return nil, false, err
 	}
 
 	published := map[string]bool{}
-	rows, err := c.db.Query(ctx,
+	rows, err := c.pg().Query(ctx,
 		`SELECT schemaname || '.' || tablename FROM pg_publication_tables WHERE pubname = $1`,
 		c.cfg.Publication)
 	if err != nil {

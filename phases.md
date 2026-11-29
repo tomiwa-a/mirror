@@ -207,23 +207,23 @@ mirror/
 
 ### Work
 
-- [ ] **Crash harness** (`test/crash/`): `kill -9` at four points — before publish, after publish before ack, after DLQ write before LSN report, mid-transaction. Each run asserts zero loss and records the duplicate count.
-- [ ] **Integration tests** (`test/integration/`): testcontainers for Postgres and NATS, covering slot creation, invalid slot, reconnect, and JetStream dedupe window expiry.
-- [ ] **Fuzz test** the pgoutput decoder. It parses a binary protocol; fuzzing is cheap and finds real bugs.
-- [ ] **Race detector** across the whole suite in CI.
-- [ ] **Benchmarks** (`bench/`): decoder throughput, envelope encoding, dispatcher under 1k/10k lanes, end-to-end with a no-op sink. Record real numbers in `docs/benchmarks.md`. No invented targets.
-- [ ] **Hardening:** connection loss, slot invalidation (`wal_status = lost`), DLQ disk full, context cancellation, panic recovery per worker.
-- [ ] **Cleanup:** delete dead code and `TODO`s, run `staticcheck` and `govulncheck`, verify every README claim against the code, keep godoc only on exported API.
-- [ ] **Release:** goreleaser, version stamping, checksums, Docker image, quickstart verified from scratch in under five minutes.
+- [x] **Crash harness** (`test/crash/`): `kill -9` at four points — before publish, after publish before ack, after DLQ write before LSN report, mid-transaction. Each run asserts zero loss and records the duplicate count.
+- [x] **Integration tests** (`test/integration/`): testcontainers for Postgres and NATS, covering slot creation, invalid slot, reconnect, and JetStream dedupe window expiry. *(real binary against the compose stack, not testcontainers; an invalidated slot is rejected by preflight but not integration-tested)*
+- [x] **Fuzz test** the pgoutput decoder. It parses a binary protocol; fuzzing is cheap and finds real bugs. *(found and fixed two unbounded-allocation bugs)*
+- [x] **Race detector** across the whole suite in CI. *(CI runs it; first push pending)*
+- [x] **Benchmarks** (`bench/`): decoder throughput, envelope encoding, dispatcher under 1k/10k lanes, end-to-end with a no-op sink. Record real numbers in `docs/benchmarks.md`. No invented targets.
+- [x] **Hardening:** connection loss, slot invalidation (`wal_status = lost`), DLQ disk full, context cancellation, panic recovery per worker.
+- [x] **Cleanup:** delete dead code and `TODO`s, run `staticcheck` and `govulncheck`, verify every README claim against the code, keep godoc only on exported API.
+- [ ] **Release:** goreleaser, version stamping, checksums, Docker image, quickstart verified from scratch in under five minutes. *(goreleaser config validates but has not cut a release; quickstart not yet timed by a newcomer)*
 
 ### Exit criteria
 
-- [ ] Crash harness passes at all four injection points, repeatedly.
-- [ ] `go test -race ./...` green; integration suite green in CI.
-- [ ] `go test -fuzz` runs clean for the committed corpus.
-- [ ] Benchmark numbers published, with the hardware they were measured on.
+- [x] Crash harness passes at all four injection points, repeatedly.
+- [ ] `go test -race ./...` green; integration suite green in CI. *(green locally; CI not run yet, nothing is pushed)*
+- [x] `go test -fuzz` runs clean for the committed corpus.
+- [x] Benchmark numbers published, with the hardware they were measured on.
 - [ ] A person who has never seen the project goes from zero to a delivered event in under five minutes using only `docs/quickstart.md`.
-- [ ] `README.md` contains no claim the code does not satisfy.
+- [x] `README.md` contains no claim the code does not satisfy. *(audited claim by claim; several were wrong and are fixed)*
 
 **Size:** M.
 

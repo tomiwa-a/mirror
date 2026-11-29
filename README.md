@@ -10,7 +10,7 @@ This file is the single source of truth for the project. It replaces the two ear
 
 ## Status
 
-v0.1 design. No implementation yet. Every decision below is pinned; changes require editing this file.
+v0.1, implemented. Every decision below is pinned; changes require editing this file. Build order and exit criteria are in `phases.md`; measured numbers are in `docs/benchmarks.md`.
 
 ---
 
@@ -63,7 +63,7 @@ CREATE INDEX ON mirror_outbox (created_at);
 
 Rules:
 
-- `aggregate_id` is required. It defines the ordering domain. Without it, ordering is per-row only and the pipeline logs a warning at startup.
+- `aggregate_id` is required and defines the ordering domain. Events that share a value share a lane and are delivered strictly in order, so use the smallest entity whose events must never be reordered. A constant value serialises everything.
 - **Mirror never deletes outbox rows.** The application owns retention (a TTL job or a periodic delete). This keeps the table as the replayable system of record and removes a write path from Mirror's credentials.
 - Rows are immutable. An update to an outbox row is a new event, not a correction.
 
@@ -92,7 +92,7 @@ This is the public API of the product. Consumers depend on it; it is versioned.
 ```
 
 - `id` is the dedupe key. It is stable across retries and replays. It is **not** the outbox primary key — it is derived from `(outbox.id, lsn)` so a replayed WAL record produces the same `id` and an update produces a new one.
-- `key` is `"<aggregate>:<aggregate_id>"`, used as the NATS message key and the webhook idempotency key.
+- `key` is `"<aggregate>:<aggregate_id>"`. It is the ordering lane and is sent as the `X-Mirror-Key` NATS header. Webhook receivers dedupe on `X-Mirror-Event-Id`.
 - `version` bumps only on a breaking envelope change.
 - `occurred_at` comes from `created_at` of the outbox row, not from publish time.
 
@@ -192,14 +192,14 @@ This removes the split-brain between a checkpoint table and the slot, and it kee
 | DLQ volume lost | DLQ contents lost. Outbox rows remain in the source. | Recoverable manually by re-publishing from the table. |
 | JetStream dedupe window exceeded | Broker may deliver duplicates. | Consumer must dedupe on `id`. |
 
-**Queue-down policy: retry, alert, never auto-drop the slot.** Mirror will not silently discard position to save disk. The operator chooses between raising `max_slot_wal_keep_size`, restoring the sink, or dropping the slot and accepting a resnapshot. The README must show the exact SQL for each.
+**Queue-down policy: retry, alert, never auto-drop the slot.** Mirror will not silently discard position to save disk. The operator chooses between raising `max_slot_wal_keep_size`, restoring the sink, or dropping the slot and accepting a gap. `docs/runbook.md` has the exact commands for each.
 
 ---
 
 ## Slot management
 
 - The slot is created on first `run`, **not** on `init`. Creating a slot and not consuming it pins WAL from that moment.
-- `mirror init` provisions the outbox table and validates privileges only.
+- `mirror init` creates the outbox table and the publication, and writes a starter config.
 - Preflight checks, printed as a table at startup:
   - `wal_level = logical`
   - the publication exists and covers every configured table
@@ -299,7 +299,7 @@ mirror_checkpoint_lsn
 mirror_sink_latency_seconds{sink}
 ```
 
-`GET /healthz` returns `{"status":"ok"}`. `GET /readyz` returns non-zero until the slot is streaming and all sinks have passed a health check. Both bind to `metrics.listen`.
+`GET /healthz` returns `{"status":"ok"}`. `GET /readyz` returns 503 until the slot has a consumer attached and every sink is reachable, then 200. `GET /status` returns the live counters used by `mirror status`. Both bind to `metrics.listen`.
 
 ---
 
@@ -307,7 +307,7 @@ mirror_sink_latency_seconds{sink}
 
 - The Postgres role is **read-only** plus `REPLICATION`. No `INSERT`, `UPDATE`, or `DELETE` on the source. This is why the slot is the only checkpoint.
 - `mirror validate`, logs, and metrics redact the DSN. Redaction is a tested function, not a convention.
-- Webhook secrets come from the environment, never the config file. Signatures are HMAC-SHA256 over `timestamp.body` with a 5-minute replay window.
+- Webhook secrets should come from the environment (`secret: "${HOOK_SECRET}"`), not be written into the config file. Signatures are HMAC-SHA256 over `timestamp.body` with a 5-minute replay window.
 - NATS supports `tls://` and credentials (`user`/`password` or `nkey_seed`); the config schema includes them from day one so it does not need a breaking change later.
 - Outbound webhook URLs are operator-configured, but the sink enforces a timeout, a response-size cap, and no redirects, so a misconfigured endpoint cannot hang the pipeline.
 
@@ -318,9 +318,10 @@ mirror_sink_latency_seconds{sink}
 The at-least-once claim is only as good as the crash test.
 
 - **Crash harness**: a `kill -9` injection at four points — before publish, after publish before ack, after DLQ write before LSN report, and mid-transaction. Each run asserts zero lost events and documents the duplicate count.
-- **Integration**: testcontainers for Postgres (with `wal_level=logical`) and NATS with JetStream.
-- **Webhook simulator**: a local receiver with `/fail`, `/slow`, and `/duplicate` toggles, so the DLQ and replay paths are demoable.
-- **Property test**: random outbox inserts across N aggregates, assert per-aggregate order at the consumer and no gaps.
+- **Integration**: the real binary against Postgres (`wal_level=logical`) and NATS JetStream from the compose stack. Tests skip unless `DATABASE_URL` and `NATS_URL` are set.
+- **Webhook simulator**: a local receiver that verifies signatures, with `/fail`, `/ok`, and `/slow` toggles, so the DLQ and replay paths are demoable.
+- **Ordering test**: random interleaved inserts across N aggregates, asserting per-aggregate order at the consumer and no gaps.
+- **Fuzz**: the pgoutput decoder is fuzzed (`make fuzz`); it found and fixed two allocation bugs in how frames are validated.
 
 ---
 

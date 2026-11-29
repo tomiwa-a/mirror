@@ -245,3 +245,16 @@ func TestIdleLanesAreEvicted(t *testing.T) {
 		t.Fatalf("%d idle lanes left", len(p.lanes))
 	}
 }
+
+func TestSinkPanicHaltsWithoutAdvancing(t *testing.T) {
+	s := memory.New("mem", func(event.Event, int) error { panic("boom") })
+	p := start(t, Options{}, "*", s, &memStore{})
+
+	submit(t, p, ev("a1", 1))
+	p.Commit(10)
+	waitFor(t, "failure", func() bool { return p.Err() != nil })
+
+	if got := p.Ack(); got != 0 {
+		t.Fatalf("ack = %d, want 0: the panicking event must stay pending", got)
+	}
+}

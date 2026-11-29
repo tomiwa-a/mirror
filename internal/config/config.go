@@ -45,6 +45,7 @@ type Sink struct {
 	URL             string `yaml:"url"`
 	User            string `yaml:"user"`
 	Password        string `yaml:"password"`
+	NKeySeed        string `yaml:"nkey_seed"`
 	Stream          string `yaml:"stream"`
 	SubjectPrefix   string `yaml:"subject_prefix"`
 	DuplicateWindow string `yaml:"duplicate_window"`

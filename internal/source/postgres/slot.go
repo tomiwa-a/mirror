@@ -8,11 +8,13 @@ import (
 
 	"github.com/jackc/pglogrepl"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/tomiwa-a/mirror/internal/outbox"
 )
 
 func (c *Client) SlotLSN(ctx context.Context) (pglogrepl.LSN, bool, error) {
 	var text string
-	err := c.db.QueryRow(ctx,
+	err := c.pg().QueryRow(ctx,
 		`SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = $1`,
 		c.cfg.Slot).Scan(&text)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -65,7 +67,7 @@ func (c *Client) EnsureSlot(ctx context.Context) (pglogrepl.LSN, error) {
 		return 0, fmt.Errorf("start_at %s is behind the new slot position %s", target, lsn)
 	}
 
-	if _, err := c.db.Exec(ctx, `SELECT pg_replication_slot_advance($1, $2::pg_lsn)`,
+	if _, err := c.pg().Exec(ctx, `SELECT pg_replication_slot_advance($1, $2::pg_lsn)`,
 		c.cfg.Slot, target.String()); err != nil {
 		return 0, fmt.Errorf("advance slot: %w", err)
 	}
@@ -95,7 +97,7 @@ type SlotStats struct {
 func (c *Client) SlotStats(ctx context.Context) (SlotStats, error) {
 	var stats SlotStats
 	var confirmed, current string
-	err := c.db.QueryRow(ctx, `
+	err := c.pg().QueryRow(ctx, `
 		SELECT active, coalesce(wal_status, ''), coalesce(confirmed_flush_lsn::text, '0/0'),
 		       pg_current_wal_lsn()::text,
 		       coalesce(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn), 0)::bigint
@@ -120,8 +122,17 @@ func (c *Client) SlotStats(ctx context.Context) (SlotStats, error) {
 
 // DropSlot fails while a consumer is attached, which is the safe behaviour.
 func (c *Client) DropSlot(ctx context.Context) error {
-	if _, err := c.db.Exec(ctx, `SELECT pg_drop_replication_slot($1)`, c.cfg.Slot); err != nil {
+	if _, err := c.pg().Exec(ctx, `SELECT pg_drop_replication_slot($1)`, c.cfg.Slot); err != nil {
 		return fmt.Errorf("drop slot: %w", err)
 	}
 	return nil
+}
+
+// OutboxHasRows reports whether the outbox already holds rows. Rows committed
+// before the slot exists are never published: there is no snapshot in v0.1.
+func (c *Client) OutboxHasRows(ctx context.Context) (bool, error) {
+	var has bool
+	err := c.pg().QueryRow(ctx,
+		fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM %s)`, outbox.QuoteIdent(c.cfg.OutboxTable))).Scan(&has)
+	return has, err
 }

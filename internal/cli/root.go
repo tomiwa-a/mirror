@@ -35,7 +35,3 @@ func newRoot() *cobra.Command {
 	)
 	return root
 }
-
-func pending(name string, phase int) error {
-	return fmt.Errorf("%s is not implemented yet (phase %d)", name, phase)
-}

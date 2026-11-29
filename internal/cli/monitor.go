@@ -47,7 +47,10 @@ func (m *monitor) poll(ctx context.Context) {
 
 	ready := false
 	if stats, err := m.client.SlotStats(ctx); err != nil {
-		m.logger.Warn("slot stats failed", "error", err)
+		m.logger.Warn("slot stats failed; reconnecting", "error", err)
+		if rerr := m.client.ReconnectDB(ctx); rerr != nil {
+			m.logger.Warn("reconnect failed", "error", rerr)
+		}
 	} else {
 		m.metrics.SetSlot(stats.RetainedBytes, uint64(stats.ConfirmedFlush))
 		ready = stats.Active

@@ -222,3 +222,47 @@ func mustDecode(t *testing.T, d *Decoder, data []byte) {
 		t.Fatalf("decode: %v", err)
 	}
 }
+
+// FuzzDecode feeds arbitrary bytes to a decoder that already knows the outbox
+// relation, so row messages reach column mapping. It must never panic.
+func FuzzDecode(f *testing.F) {
+	f.Add(fixtures.Relation(1, "public", "mirror_outbox", outboxColumns...))
+	f.Add(fixtures.Begin(0x16B3800, 48213))
+	f.Add(fixtures.Commit(0x16B3800, 0x16B3810))
+	f.Add(fixtures.Insert(1, values(`{"a":1}`)...))
+	f.Add(fixtures.Update(1, values(`{"a":1}`)...))
+	f.Add(fixtures.Delete(1, fixtures.Text("evt-1")))
+	f.Add(fixtures.Insert(1, fixtures.Unchanged(), fixtures.Null()))
+	f.Add([]byte{'I', 0, 0, 0, 1, 'N', 0xFF, 0xFF})                             // truncated tuple
+	f.Add([]byte{'I', 0, 0, 0, 1, 'N', 0, 1, 't', 0xFF, 0xFF, 0xFF, 0xFF, 'x'}) // 4 GiB length
+	f.Add([]byte("T000000000"))                                                 // truncate with a huge count
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		d := testDecoder()
+		if _, err := d.Decode(fixtures.Relation(1, "public", "mirror_outbox", outboxColumns...), testLSN); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = d.Decode(data, testLSN)
+	})
+}
+
+func TestDecodeSurvivesTruncatedTuple(t *testing.T) {
+	d := testDecoder()
+	mustDecode(t, d, fixtures.Relation(1, "public", "mirror_outbox", outboxColumns...))
+
+	// Declares a column count the payload does not contain.
+	if _, err := d.Decode([]byte{'I', 0, 0, 0, 1, 'N', 0xFF, 0xFF}, testLSN); err == nil {
+		t.Fatal("expected an error, not a panic or success")
+	}
+}
+
+func TestDecodeRejectsOversizedLength(t *testing.T) {
+	d := testDecoder()
+	mustDecode(t, d, fixtures.Relation(1, "public", "mirror_outbox", outboxColumns...))
+
+	// One text column claiming 4 GiB with almost no data behind it.
+	frame := []byte{'I', 0, 0, 0, 1, 'N', 0, 1, 't', 0xFF, 0xFF, 0xFF, 0xFF, 'x'}
+	if _, err := d.Decode(frame, testLSN); err == nil {
+		t.Fatal("expected an error for a length larger than the frame")
+	}
+}

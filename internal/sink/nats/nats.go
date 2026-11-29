@@ -12,6 +12,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/nats-io/nkeys"
 
 	"github.com/tomiwa-a/mirror/internal/event"
 	"github.com/tomiwa-a/mirror/internal/sink"
@@ -24,6 +25,7 @@ type Config struct {
 	URL             string
 	User            string
 	Password        string
+	NKeySeed        string
 	Stream          string
 	SubjectPrefix   string
 	DuplicateWindow time.Duration
@@ -39,6 +41,17 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Sink, error) {
 	opts := []nats.Option{nats.Name("mirror"), nats.MaxReconnects(-1)}
 	if cfg.User != "" {
 		opts = append(opts, nats.UserInfo(cfg.User, cfg.Password))
+	}
+	if cfg.NKeySeed != "" {
+		kp, err := nkeys.FromSeed([]byte(cfg.NKeySeed))
+		if err != nil {
+			return nil, fmt.Errorf("nkey_seed: %w", err)
+		}
+		pub, err := kp.PublicKey()
+		if err != nil {
+			return nil, fmt.Errorf("nkey_seed: %w", err)
+		}
+		opts = append(opts, nats.Nkey(pub, kp.Sign))
 	}
 	nc, err := nats.Connect(cfg.URL, opts...)
 	if err != nil {
