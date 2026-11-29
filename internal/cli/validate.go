@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tomiwa-a/mirror/internal/config"
 	"github.com/tomiwa-a/mirror/internal/source/postgres"
 )
 
@@ -18,7 +17,7 @@ func newValidateCmd() *cobra.Command {
 		Short: "Parse the config and check the Postgres setup",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load(args[0])
+			cfg, err := loadConfig(args[0])
 			if err != nil {
 				return err
 			}

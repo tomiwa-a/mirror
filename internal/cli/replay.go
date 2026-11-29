@@ -8,7 +8,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tomiwa-a/mirror/internal/config"
 	"github.com/tomiwa-a/mirror/internal/dlq"
 	"github.com/tomiwa-a/mirror/internal/observability"
 	"github.com/tomiwa-a/mirror/internal/pipeline"
@@ -26,7 +25,7 @@ func newReplayCmd() *cobra.Command {
 			if !all && eventID == "" {
 				return errors.New("pass --all or --event-id")
 			}
-			cfg, err := config.Load(configPath)
+			cfg, err := loadConfig(configPath)
 			if err != nil {
 				return err
 			}
@@ -72,24 +71,30 @@ func newReplayCmd() *cobra.Command {
 
 			var sent, failed int
 			for _, e := range entries {
-				name := e.Sink
-				if name == pipeline.Unrouted {
-					var ok bool
-					if name, ok = rt.Match(e.Event.Type); !ok {
+				names := []string{e.Sink}
+				if e.Sink == pipeline.Unrouted {
+					// Re-route against the current config; it may now match several sinks.
+					if names = rt.Match(e.Event.Type); len(names) == 0 {
 						fmt.Fprintf(out, "skip %s: still no route for %s\n", e.Event.ID, e.Event.Type)
 						failed++
 						continue
 					}
 				}
-				target, ok := targets[name]
-				if !ok {
-					fmt.Fprintf(out, "skip %s: sink %q is not configured\n", e.Event.ID, name)
-					failed++
-					continue
-				}
 
-				if _, err := sink.Deliver(ctx, target.Sink, target.Retry, e.Event); err != nil {
-					fmt.Fprintf(out, "fail %s -> %s: %v\n", e.Event.ID, name, err)
+				ok := true
+				for _, name := range names {
+					target, found := targets[name]
+					if !found {
+						fmt.Fprintf(out, "skip %s: sink %q is not configured\n", e.Event.ID, name)
+						ok = false
+						continue
+					}
+					if _, err := sink.Deliver(ctx, target.Sink, target.Retry, e.Event); err != nil {
+						fmt.Fprintf(out, "fail %s -> %s: %v\n", e.Event.ID, name, err)
+						ok = false
+					}
+				}
+				if !ok {
 					failed++
 					continue
 				}

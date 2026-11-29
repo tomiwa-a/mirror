@@ -53,33 +53,19 @@ func (c *Config) Validate() error {
 		fail("sinks: at least one sink is required")
 	}
 	for name, sink := range c.Sinks {
-		switch sink.Type {
-		case "nats":
-			if sink.URL == "" {
-				fail("sinks.%s.url: required for nats", name)
+		if sink.Type == "" {
+			fail("sinks.%s.type: required", name)
+		}
+		if sink.MaxAttempts < 0 || sink.Concurrency < 0 {
+			fail("sinks.%s: max_attempts and concurrency must not be negative", name)
+		}
+		for key, value := range map[string]string{"backoff_base": sink.BackoffBase, "backoff_max": sink.BackoffMax} {
+			if value == "" {
+				continue
 			}
-			if sink.Stream == "" {
-				fail("sinks.%s.stream: required for nats", name)
+			if err := positiveDuration(value); err != nil {
+				fail("sinks.%s.%s: %v", name, key, err)
 			}
-			if sink.DuplicateWindow != "" {
-				if err := positiveDuration(sink.DuplicateWindow); err != nil {
-					fail("sinks.%s.duplicate_window: %v", name, err)
-				}
-			}
-		case "webhook":
-			if sink.URL == "" {
-				fail("sinks.%s.url: required for webhook", name)
-			}
-			if sink.Secret == "" {
-				fail("sinks.%s.secret: required for webhook", name)
-			}
-			if sink.Timeout != "" {
-				if err := positiveDuration(sink.Timeout); err != nil {
-					fail("sinks.%s.timeout: %v", name, err)
-				}
-			}
-		default:
-			fail("sinks.%s.type: must be \"nats\" or \"webhook\", got %q", name, sink.Type)
 		}
 	}
 

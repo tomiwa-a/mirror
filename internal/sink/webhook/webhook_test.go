@@ -126,7 +126,7 @@ func TestConcurrencyIsLimited(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	s := New(Config{Name: "hooks", URL: srv.URL, Secret: "x", Timeout: time.Second, Concurrency: 2})
+	s := sink.Limit(New(Config{Name: "hooks", URL: srv.URL, Secret: "x", Timeout: time.Second}), 2)
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)

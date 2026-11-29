@@ -26,7 +26,10 @@ func New(name string, fail Fail) *Sink {
 
 func (s *Sink) Name() string { return s.name }
 
-func (s *Sink) Send(_ context.Context, ev event.Event) error {
+func (s *Sink) Send(ctx context.Context, ev event.Event) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	s.attempts[ev.ID]++
 	attempt := s.attempts[ev.ID]

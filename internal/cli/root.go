@@ -32,6 +32,7 @@ func newRoot() *cobra.Command {
 		newStatusCmd(),
 		newReplayCmd(),
 		newSlotCmd(),
+		newSinkCmd(),
 	)
 	return root
 }

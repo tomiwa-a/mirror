@@ -40,8 +40,11 @@ func TestLoadExample(t *testing.T) {
 	if cfg.Workers != 8 {
 		t.Errorf("workers = %d, want 8", cfg.Workers)
 	}
-	if got := cfg.Sinks["events"].DuplicateWindow; got != "1h" {
-		t.Errorf("duplicate_window = %q, want 1h", got)
+	if got := cfg.Sinks["events"].Settings["duplicate_window"]; got != "1h" {
+		t.Errorf("duplicate_window = %v, want 1h", got)
+	}
+	if got := cfg.Sinks["customer_hooks"].MaxAttempts; got != 8 {
+		t.Errorf("max_attempts = %d, want 8", got)
 	}
 	if got := cfg.Source.Outbox.Columns["event_type"]; got != "event_type" {
 		t.Errorf("event_type column = %q", got)
@@ -120,4 +123,24 @@ func loadString(t *testing.T, content string) (*Config, error) {
 		t.Fatal(err)
 	}
 	return Load(file)
+}
+
+func TestSinkTypeRequired(t *testing.T) {
+	_, err := loadString(t, strings.Replace(baseConfig, "    type: nats\n", "", 1))
+	if err == nil || !strings.Contains(err.Error(), "type: required") {
+		t.Fatalf("expected type error, got %v", err)
+	}
+}
+
+func TestSinkSettingsAreKeptForTheSink(t *testing.T) {
+	cfg, err := loadString(t, baseConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Sinks["events"].Settings["stream"] != "EVENTS" {
+		t.Fatalf("settings = %v", cfg.Sinks["events"].Settings)
+	}
+	if _, shared := cfg.Sinks["events"].Settings["type"]; shared {
+		t.Fatal("shared keys leaked into the sink's own settings")
+	}
 }

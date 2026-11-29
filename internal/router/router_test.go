@@ -1,12 +1,16 @@
 package router
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
-func TestMatchFirstWins(t *testing.T) {
+func TestMatchFansOutInConfigOrder(t *testing.T) {
 	r, err := New([]Route{
 		{Pattern: "loan.*", Sink: "events"},
 		{Pattern: "loan.approved", Sink: "hooks"},
-		{Pattern: "*", Sink: "fallback"},
+		{Pattern: "*", Sink: "audit"},
+		{Pattern: "loan.*", Sink: "events"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -14,15 +18,15 @@ func TestMatchFirstWins(t *testing.T) {
 
 	tests := []struct {
 		eventType string
-		want      string
+		want      []string
 	}{
-		{"loan.approved", "events"},
-		{"order.placed", "fallback"},
+		{"loan.approved", []string{"events", "hooks", "audit"}},
+		{"loan.created", []string{"events", "audit"}},
+		{"order.placed", []string{"audit"}},
 	}
 	for _, tt := range tests {
-		got, ok := r.Match(tt.eventType)
-		if !ok || got != tt.want {
-			t.Errorf("Match(%q) = %q, %v; want %q, true", tt.eventType, got, ok, tt.want)
+		if got := r.Match(tt.eventType); !slices.Equal(got, tt.want) {
+			t.Errorf("Match(%q) = %v, want %v", tt.eventType, got, tt.want)
 		}
 	}
 }
@@ -32,8 +36,8 @@ func TestMatchNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sink, ok := r.Match("order.placed"); ok {
-		t.Fatalf("unexpected match: %q", sink)
+	if got := r.Match("order.placed"); len(got) != 0 {
+		t.Fatalf("unexpected match: %v", got)
 	}
 }
 

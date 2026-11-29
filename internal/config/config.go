@@ -40,20 +40,15 @@ type Outbox struct {
 	Columns map[string]string `yaml:"columns"`
 }
 
+// Sink holds the keys every sink shares. Everything else is the sink's own
+// settings, kept raw and validated by the sink itself.
 type Sink struct {
-	Type            string `yaml:"type"`
-	URL             string `yaml:"url"`
-	User            string `yaml:"user"`
-	Password        string `yaml:"password"`
-	NKeySeed        string `yaml:"nkey_seed"`
-	Stream          string `yaml:"stream"`
-	SubjectPrefix   string `yaml:"subject_prefix"`
-	DuplicateWindow string `yaml:"duplicate_window"`
-	Secret          string `yaml:"secret"`
-	Timeout         string `yaml:"timeout"`
-	MaxAttempts     int    `yaml:"max_attempts"`
-	Backoff         string `yaml:"backoff"`
-	Concurrency     int    `yaml:"concurrency"`
+	Type        string         `yaml:"type"`
+	MaxAttempts int            `yaml:"max_attempts"`
+	BackoffBase string         `yaml:"backoff_base"`
+	BackoffMax  string         `yaml:"backoff_max"`
+	Concurrency int            `yaml:"concurrency"`
+	Settings    map[string]any `yaml:",inline"`
 }
 
 type Route struct {
@@ -147,32 +142,6 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Metrics.Listen == "" {
 		c.Metrics.Listen = ":9090"
-	}
-
-	for name, sink := range c.Sinks {
-		switch sink.Type {
-		case "nats":
-			if sink.SubjectPrefix == "" {
-				sink.SubjectPrefix = "events"
-			}
-			if sink.DuplicateWindow == "" {
-				sink.DuplicateWindow = "1h"
-			}
-		case "webhook":
-			if sink.Timeout == "" {
-				sink.Timeout = "10s"
-			}
-			if sink.MaxAttempts == 0 {
-				sink.MaxAttempts = 8
-			}
-			if sink.Backoff == "" {
-				sink.Backoff = "exponential"
-			}
-			if sink.Concurrency == 0 {
-				sink.Concurrency = 4
-			}
-		}
-		c.Sinks[name] = sink
 	}
 }
 

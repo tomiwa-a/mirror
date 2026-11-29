@@ -30,7 +30,7 @@ func newRunCmd() *cobra.Command {
 		Use:   "run",
 		Short: "Stream changes and deliver them",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load(configPath)
+			cfg, err := loadConfig(configPath)
 			if err != nil {
 				return err
 			}

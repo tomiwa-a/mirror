@@ -147,18 +147,29 @@ func (p *Pipeline) Err() error {
 	}
 }
 
-// Submit blocks while the event's lane or the global buffer is full. That
-// block is the backpressure: the reader stops and WAL accumulates in the slot.
+// Submit delivers ev to every sink its type routes to. It blocks while a lane
+// or the global buffer is full. That block is the backpressure: the reader
+// stops and WAL accumulates in the slot.
 func (p *Pipeline) Submit(ctx context.Context, ev event.Event) error {
 	if err := p.Err(); err != nil {
 		return err
 	}
 
-	name, ok := p.router.Match(ev.Type)
-	if !ok {
+	sinks := p.router.Match(ev.Type)
+	if len(sinks) == 0 {
 		return p.deadLetterUnrouted(ctx, ev)
 	}
+	for _, name := range sinks {
+		if err := p.submitTo(ctx, name, ev); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
+// submitTo queues one delivery. Each delivery of an event is tracked on its
+// own, so the watermark waits for every sink an event fans out to.
+func (p *Pipeline) submitTo(ctx context.Context, name string, ev event.Event) error {
 	select {
 	case p.slots <- struct{}{}:
 	case <-ctx.Done():

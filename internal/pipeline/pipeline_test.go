@@ -258,3 +258,63 @@ func TestSinkPanicHaltsWithoutAdvancing(t *testing.T) {
 		t.Fatalf("ack = %d, want 0: the panicking event must stay pending", got)
 	}
 }
+
+// TestFanOutDeadLettersOnlyTheFailingSink routes one event to two sinks, one of
+// which rejects it. The other still delivers and the watermark still advances.
+func TestFanOutDeadLettersOnlyTheFailingSink(t *testing.T) {
+	good := memory.New("good", nil)
+	bad := memory.New("bad", func(event.Event, int) error { return sink.Permanent(errors.New("rejected")) })
+	store := &memStore{}
+
+	r, err := router.New([]router.Route{{Pattern: "*", Sink: "good"}, {Pattern: "loan.*", Sink: "bad"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New(Options{}, r, map[string]Target{
+		"good": {Sink: good, Retry: fastRetry},
+		"bad":  {Sink: bad, Retry: fastRetry},
+	}, store, nil)
+	p.Start(context.Background())
+	t.Cleanup(p.Stop)
+
+	submit(t, p, ev("a1", 1), ev("a2", 2))
+	p.Commit(10)
+	waitFor(t, "watermark", func() bool { return p.Ack() == 10 })
+
+	if got := len(good.Delivered()); got != 2 {
+		t.Errorf("good sink delivered %d events, want 2", got)
+	}
+	entries, _ := store.List(context.Background(), "")
+	if len(entries) != 2 {
+		t.Fatalf("dead-lettered %d, want 2", len(entries))
+	}
+	for _, e := range entries {
+		if e.Sink != "bad" {
+			t.Errorf("dead-lettered for %q, want bad", e.Sink)
+		}
+	}
+}
+
+func TestWatermarkWaitsForEveryFanOutDelivery(t *testing.T) {
+	gate := make(chan struct{})
+	fast := memory.New("fast", nil)
+	slow := memory.New("slow", func(event.Event, int) error { <-gate; return nil })
+
+	r, _ := router.New([]router.Route{{Pattern: "*", Sink: "fast"}, {Pattern: "*", Sink: "slow"}})
+	p := New(Options{}, r, map[string]Target{
+		"fast": {Sink: fast, Retry: fastRetry},
+		"slow": {Sink: slow, Retry: fastRetry},
+	}, &memStore{}, nil)
+	p.Start(context.Background())
+	t.Cleanup(p.Stop)
+
+	submit(t, p, ev("a1", 1))
+	p.Commit(10)
+	waitFor(t, "fast delivery", func() bool { return len(fast.Delivered()) == 1 })
+
+	if got := p.Ack(); got != 0 {
+		t.Fatalf("ack = %d while the slow sink is still holding the event", got)
+	}
+	close(gate)
+	waitFor(t, "watermark", func() bool { return p.Ack() == 10 })
+}

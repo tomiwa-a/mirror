@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tomiwa-a/mirror/internal/config"
 	"github.com/tomiwa-a/mirror/internal/source/postgres"
 )
 
@@ -18,7 +17,7 @@ func newSlotCmd() *cobra.Command {
 		Use:   "slot",
 		Short: "Inspect or drop the replication slot",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load(configPath)
+			cfg, err := loadConfig(configPath)
 			if err != nil {
 				return err
 			}

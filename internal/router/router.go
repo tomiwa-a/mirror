@@ -3,6 +3,7 @@ package router
 import (
 	"fmt"
 	"path"
+	"slices"
 )
 
 type Route struct {
@@ -23,11 +24,14 @@ func New(routes []Route) (*Router, error) {
 	return &Router{routes: routes}, nil
 }
 
-func (r *Router) Match(eventType string) (string, bool) {
+// Match returns every sink with a matching route, in config order and without
+// repeats. An event can fan out to several sinks; none means it is unrouted.
+func (r *Router) Match(eventType string) []string {
+	var sinks []string
 	for _, route := range r.routes {
-		if ok, _ := path.Match(route.Pattern, eventType); ok {
-			return route.Sink, true
+		if ok, _ := path.Match(route.Pattern, eventType); ok && !slices.Contains(sinks, route.Sink) {
+			sinks = append(sinks, route.Sink)
 		}
 	}
-	return "", false
+	return sinks
 }

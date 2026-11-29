@@ -12,7 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tomiwa-a/mirror/internal/config"
 	"github.com/tomiwa-a/mirror/internal/dlq"
 	"github.com/tomiwa-a/mirror/internal/observability"
 	"github.com/tomiwa-a/mirror/internal/source/postgres"
@@ -33,7 +32,7 @@ func newStatusCmd() *cobra.Command {
 		Use:   "status",
 		Short: "Show the slot, dead-letter depth, and live counters",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load(configPath)
+			cfg, err := loadConfig(configPath)
 			if err != nil {
 				return err
 			}

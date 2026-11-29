@@ -31,7 +31,8 @@ sinks:
     secret: "${HOOK_SECRET}"
     timeout: 10s
     max_attempts: 8
-    backoff: exponential
+    backoff_base: 1s
+    backoff_max: 1m
 
 routes:
   - match: { event_type: "loan.*" }

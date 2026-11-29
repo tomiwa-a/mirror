@@ -21,24 +21,19 @@ import (
 const maxResponseBytes = 64 << 10
 
 type Config struct {
-	Name        string
-	URL         string
-	Secret      string
-	Timeout     time.Duration
-	Concurrency int
+	Name    string
+	URL     string
+	Secret  string
+	Timeout time.Duration
 }
 
 type Sink struct {
 	cfg    Config
 	client *http.Client
-	limit  chan struct{}
 	now    func() time.Time
 }
 
 func New(cfg Config) *Sink {
-	if cfg.Concurrency <= 0 {
-		cfg.Concurrency = 4
-	}
 	return &Sink{
 		cfg: cfg,
 		client: &http.Client{
@@ -46,8 +41,7 @@ func New(cfg Config) *Sink {
 			// A redirect is a misconfigured endpoint, not something to chase.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		limit: make(chan struct{}, cfg.Concurrency),
-		now:   time.Now,
+		now: time.Now,
 	}
 }
 
@@ -65,13 +59,6 @@ func (s *Sink) Send(ctx context.Context, ev event.Event) error {
 	body, err := json.Marshal(ev)
 	if err != nil {
 		return sink.Permanent(err)
-	}
-
-	select {
-	case s.limit <- struct{}{}:
-		defer func() { <-s.limit }()
-	case <-ctx.Done():
-		return ctx.Err()
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.cfg.URL, bytes.NewReader(body))
