@@ -17,10 +17,18 @@ import (
 
 const total = 20
 
-// TestCrashAtEveryPoint covers the NATS path. Duplicates are allowed (the
-// stream's dedupe window is 100ms here so they stay visible); loss is not.
+// TestCrashAtEveryPoint runs every injection point against every destination
+// that is available. Duplicates are allowed and counted; loss is not.
 func TestCrashAtEveryPoint(t *testing.T) {
-	tests := []struct {
+	destinations := []struct {
+		name string
+		open func(*harness.Env, *testing.T) harness.Destination
+	}{
+		{"nats", (*harness.Env).NATS},
+		{"kafka", (*harness.Env).Kafka},
+		{"sqs", (*harness.Env).SQS},
+	}
+	points := []struct {
 		name  string
 		point string
 		batch bool
@@ -30,45 +38,51 @@ func TestCrashAtEveryPoint(t *testing.T) {
 		{"mid transaction", failpoint.MidTransaction + ":5", true},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			env := harness.Setup(t)
-			node := env.NewNode(t, harness.NodeOpts{})
-
-			crashing := node.Start(tt.point)
-			node.WaitStreaming()
-
-			if tt.batch {
-				node.InsertBatch("loan", total)
-			} else {
-				for i := 1; i <= total; i++ {
-					node.Insert("loan", "L1", i)
-				}
+	for _, dest := range destinations {
+		t.Run(dest.name, func(t *testing.T) {
+			for _, tt := range points {
+				t.Run(tt.name, func(t *testing.T) {
+					env := harness.Setup(t)
+					node := env.NewNode(t, harness.NodeOpts{Dest: dest.open(env, t)})
+					crashAndRecover(t, node, tt.point, tt.batch)
+				})
 			}
-
-			if !crashing.Wait(20 * time.Second) {
-				t.Fatalf("mirror never reached the failpoint\n%s", crashing.Out)
-			}
-			if !crashing.Killed() {
-				t.Fatalf("mirror exited without SIGKILL (code %d)\n%s", crashing.ExitCode(), crashing.Out)
-			}
-			t.Logf("killed after delivering %d of %d", len(node.Delivered()), total)
-
-			// Outlast the stream's dedupe window so redelivery stays visible.
-			time.Sleep(300 * time.Millisecond)
-
-			restarted := node.Start("")
-			defer restarted.Stop()
-
-			harness.Eventually(t, 30*time.Second, "every event to be delivered", func() bool {
-				return len(harness.Unique(node.Delivered())) == total
-			})
-
-			delivered := node.Delivered()
-			t.Logf("delivered %d messages for %d events: %d duplicates",
-				len(delivered), total, len(delivered)-total)
 		})
 	}
+}
+
+func crashAndRecover(t *testing.T, node *harness.Node, point string, batch bool) {
+	crashing := node.Start(point)
+	node.WaitStreaming()
+
+	if batch {
+		node.InsertBatch("loan", total)
+	} else {
+		for i := 1; i <= total; i++ {
+			node.Insert("loan", "L1", i)
+		}
+	}
+
+	if !crashing.Wait(20 * time.Second) {
+		t.Fatalf("mirror never reached the failpoint\n%s", crashing.Out)
+	}
+	if !crashing.Killed() {
+		t.Fatalf("mirror exited without SIGKILL (code %d)\n%s", crashing.ExitCode(), crashing.Out)
+	}
+	t.Logf("killed after delivering %d of %d", len(node.Delivered()), total)
+
+	// Outlast NATS's dedupe window so redelivery stays visible.
+	time.Sleep(300 * time.Millisecond)
+
+	restarted := node.Start("")
+	defer restarted.Stop()
+
+	harness.Eventually(t, 30*time.Second, "every event to be delivered", func() bool {
+		return len(harness.Unique(node.Delivered())) == total
+	})
+
+	delivered := node.Delivered()
+	t.Logf("delivered %d messages for %d events: %d duplicates", len(delivered), total, len(delivered)-total)
 }
 
 // TestCrashAfterDeadLetter kills mirror after an event is written to the

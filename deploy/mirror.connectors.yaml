@@ -1,0 +1,31 @@
+# One event, two destinations: every loan.* event goes to Kafka and to SQS.
+# Start the backends with: docker compose --profile kafka --profile aws up -d
+version: "1"
+
+source:
+  postgres:
+    dsn: "${DATABASE_URL}"
+    slot: mirror_slot
+    publication: mirror_pub
+    tables: [public.mirror_outbox]
+  outbox:
+    table: public.mirror_outbox
+
+sinks:
+  stream:
+    type: kafka
+    brokers: ["localhost:19092"]
+    topic: mirror-events
+  jobs:
+    type: sqs
+    queue_url: http://localhost:4566/000000000000/mirror-events
+    endpoint: http://localhost:4566
+
+routes:
+  - match: { event_type: "loan.*" }
+    sink: stream
+  - match: { event_type: "loan.*" }
+    sink: jobs
+
+dlq:
+  path: ./mirror-dlq.db

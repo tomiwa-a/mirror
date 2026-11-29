@@ -40,6 +40,24 @@ docker compose -f deploy/docker-compose.yml exec mirror /mirror replay -c /etc/m
 
 Stop and wipe everything with `make down`.
 
+## Other destinations
+
+Kafka (Redpanda) and SQS/SNS (LocalStack) are optional compose profiles:
+
+```bash
+docker compose -f deploy/docker-compose.yml --profile kafka --profile aws up -d redpanda localstack
+docker compose -f deploy/docker-compose.yml --profile kafka exec redpanda rpk topic create mirror-events
+curl -s "http://localhost:4566/?Action=CreateQueue&QueueName=mirror-events"
+
+export DATABASE_URL=postgres://mirror:mirror@localhost:5433/mirror
+export AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test
+./bin/mirror sink test stream -c deploy/mirror.connectors.yaml     # topic and credentials OK?
+./bin/mirror sink test jobs -c deploy/mirror.connectors.yaml
+./bin/mirror run -c deploy/mirror.connectors.yaml                  # one event, both destinations
+```
+
+`deploy/mirror.connectors.yaml` routes every `loan.*` event to both sinks. See [sinks](sinks/README.md) for each connector.
+
 ## Your own database
 
 ```bash

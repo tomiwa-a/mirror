@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -21,8 +20,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/tomiwa-a/mirror/internal/config"
 	"github.com/tomiwa-a/mirror/internal/event"
@@ -101,17 +98,18 @@ func Binary(t *testing.T) string {
 }
 
 type NodeOpts struct {
-	// Webhook routes everything to this URL instead of NATS.
+	// Webhook routes everything to this URL instead of a Destination.
 	Webhook string
+	// Dest is where events are delivered; the default is NATS.
+	Dest Destination
 }
 
-// Node is one isolated mirror deployment: its own slot, stream and DLQ.
+// Node is one isolated mirror deployment: its own slot and DLQ.
 type Node struct {
 	t       *testing.T
 	env     *Env
 	Slot    string
-	Stream  string
-	Prefix  string
+	dest    Destination
 	DLQ     string
 	Config  string
 	Metrics string
@@ -138,17 +136,12 @@ func (e *Env) NewNode(t *testing.T, opts NodeOpts) *Node {
 	dir := t.TempDir()
 	n := &Node{
 		t: t, env: e,
-		Slot: "slot_" + name, Stream: "S" + name, Prefix: "p" + name,
-		DLQ: filepath.Join(dir, "dlq.db"), Config: filepath.Join(dir, "mirror.yaml"),
+		Slot: "slot_" + name,
+		DLQ:  filepath.Join(dir, "dlq.db"), Config: filepath.Join(dir, "mirror.yaml"),
 		Metrics: "127.0.0.1:" + freePort(t),
 	}
 
-	sink := fmt.Sprintf(`  out:
-    type: nats
-    url: %q
-    stream: %s
-    subject_prefix: %s
-    duplicate_window: 100ms`, e.NATSURL, n.Stream, n.Prefix)
+	var sink string
 	if opts.Webhook != "" {
 		sink = fmt.Sprintf(`  out:
     type: webhook
@@ -156,6 +149,12 @@ func (e *Env) NewNode(t *testing.T, opts NodeOpts) *Node {
     secret: test
     timeout: 2s
     max_attempts: 1`, opts.Webhook)
+	} else {
+		if opts.Dest == nil {
+			opts.Dest = e.NATS(t)
+		}
+		n.dest = opts.Dest
+		sink = n.dest.SinkYAML()
 	}
 
 	cfg := fmt.Sprintf(`version: "1"
@@ -194,12 +193,6 @@ func (n *Node) cleanup() {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
-	}
-	if nc, err := nats.Connect(n.env.NATSURL); err == nil {
-		if js, err := jetstream.New(nc); err == nil {
-			_ = js.DeleteStream(ctx, n.Stream)
-		}
-		nc.Close()
 	}
 }
 
@@ -302,43 +295,10 @@ func (n *Node) InsertBatch(aggregate string, count int) {
 }
 
 func (n *Node) Delivered() []event.Event {
-	n.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	nc, err := nats.Connect(n.env.NATSURL)
-	if err != nil {
-		n.t.Fatal(err)
-	}
-	defer nc.Close()
-	js, _ := jetstream.New(nc)
-
-	stream, err := js.Stream(ctx, n.Stream)
-	if err != nil {
+	if n.dest == nil {
 		return nil
 	}
-	info, err := stream.Info(ctx)
-	if err != nil || info.State.Msgs == 0 {
-		return nil
-	}
-	cons, err := stream.OrderedConsumer(ctx, jetstream.OrderedConsumerConfig{})
-	if err != nil {
-		n.t.Fatal(err)
-	}
-	batch, err := cons.Fetch(int(info.State.Msgs), jetstream.FetchMaxWait(5*time.Second))
-	if err != nil {
-		n.t.Fatal(err)
-	}
-
-	var out []event.Event
-	for msg := range batch.Messages() {
-		var ev event.Event
-		if err := json.Unmarshal(msg.Data(), &ev); err != nil {
-			n.t.Fatal(err)
-		}
-		out = append(out, ev)
-	}
-	return out
+	return n.dest.Delivered()
 }
 
 func Unique(events []event.Event) map[string]event.Event {

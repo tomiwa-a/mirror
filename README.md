@@ -2,7 +2,7 @@
 
 **Reliable events from Postgres, with one INSERT.**
 
-Mirror is a single Go binary that reads your outbox table from the Postgres WAL and publishes each row to NATS JetStream or an HTTP webhook. At-least-once delivery, per-aggregate ordering, signed webhooks, dead-letter replay. No Kafka cluster, no poller, no app framework.
+Mirror is a single Go binary that reads your outbox table from the Postgres WAL and publishes each row to NATS JetStream, Kafka, SQS or SNS, or an HTTP webhook. At-least-once delivery, per-aggregate ordering, signed webhooks, dead-letter replay. You do not need a Kafka cluster, a poller, or an app framework.
 
 This file is the single source of truth for the project. It replaces the two earlier specs.
 
@@ -326,6 +326,24 @@ The at-least-once claim is only as good as the crash test.
 
 ---
 
+## Connectors
+
+Sinks are plugins behind a small interface; the core owns ordering, retries, the dead-letter store and the watermark. See [docs/sinks](docs/sinks/README.md) for each one's delivery semantics, and [docs/writing-a-sink.md](docs/writing-a-sink.md) to add your own.
+
+| Sink | Build |
+|---|---|
+| NATS JetStream, webhook | always |
+| Kafka (and Redpanda, MSK, Confluent, Event Hubs), SQS, SNS | default build; left out of `go build -tags slim` |
+
+```
+mirror sink test <name>          # check connection and credentials, publish nothing
+mirror sink test <name> --send   # also send one marked probe event
+```
+
+An event goes to **every** sink whose route matches its type.
+
+---
+
 ## Scope
 
 ### v0.1 — in
@@ -365,3 +383,4 @@ Those are v0.2+ and none of them may leak into the v0.1 code path. `phases.md` s
 | 8 | `start_at: now` only; no snapshot in v0.1. | Greenfield is the honest v0.1 story. |
 | 9 | Mirror never deletes outbox rows. | Keeps the table replayable and the source role read-only. |
 | 10 | JetStream dedupe window is explicit config. | The 2-minute default silently duplicates after a longer outage. |
+| 11 | A route match fires every matching sink, not just the first. | An event can fan out to several destinations; each delivery retries and dead-letters on its own. |

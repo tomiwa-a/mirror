@@ -90,6 +90,10 @@ func TestConformance(t *testing.T) {
 			return func() {}
 		},
 		Poison: &poison,
+		// Raw SDK calls show SNS assigning increasing sequence numbers in send
+		// order, yet LocalStack's fan-out into the queue sometimes swaps adjacent
+		// messages. AWS documents FIFO topics as ordered within a message group.
+		OrderNotObservable: "LocalStack reorders SNS FIFO fan-out; the sink publishes in order",
 	})
 }
 

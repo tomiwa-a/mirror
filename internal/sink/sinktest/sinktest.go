@@ -25,6 +25,10 @@ type Fixture struct {
 	// Received returns every event the destination holds, in arrival order.
 	Received func(t *testing.T) []event.Event
 
+	// OrderNotObservable skips the ordering check, with this reason, when the
+	// destination (not the sink) cannot be read back in send order.
+	OrderNotObservable string
+
 	// The hooks below are optional; a nil hook skips the check that needs it.
 
 	// Down makes the destination unreachable or unhealthy (a retryable fault)
@@ -52,6 +56,9 @@ func Run(t *testing.T, f Fixture) {
 	})
 
 	t.Run("keeps order within a key", func(t *testing.T) {
+		if f.OrderNotObservable != "" {
+			t.Skip(f.OrderNotObservable)
+		}
 		s := f.New(t)
 		var ids []string
 		for i := range 25 {
