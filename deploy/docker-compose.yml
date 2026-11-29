@@ -83,6 +83,32 @@ services:
       timeout: 5s
       retries: 30
 
+  mysql:
+    profiles: ["mysql"]
+    image: mysql:8.4
+    command:
+      - --server-id=1
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --binlog-row-image=FULL
+      - --binlog-row-metadata=FULL
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+    environment:
+      MYSQL_ROOT_PASSWORD: mirror
+      MYSQL_DATABASE: mirror
+      MYSQL_USER: mirror
+      MYSQL_PASSWORD: mirror
+    volumes:
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "3307:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -pmirror --silent"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
   subscriber:
     image: natsio/nats-box:latest
     command: ["nats", "sub", "-s", "nats://nats:4222", "events.>"]
