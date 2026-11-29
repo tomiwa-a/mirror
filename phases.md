@@ -323,28 +323,28 @@ The phase has two halves of roughly equal weight: 7a is a refactor, 7b is MySQL 
 
 **7b. MySQL**
 
-- [ ] Binlog reader (go-mysql) as a replica with its own `server_id`. Insert, update and delete rows map to the same events; the `XID` event is the commit boundary.
-- [ ] **GTID** when enabled, file plus offset otherwise.
-- [ ] **Column names:** require `binlog_row_metadata=FULL` on MySQL 8; fall back to an information-schema lookup, best-effort, where it does not exist.
-- [ ] **Types:** JSON, DECIMAL, DATETIME and time zones, BLOB, each with tests.
-- [ ] **`mirror init` for MySQL:** outbox table (`CHAR(36)` id, `JSON` payload, `DATETIME(6)`). There is no publication.
-- [ ] **Preflight:** `binlog_format=ROW`, row image, privileges (`REPLICATION SLAVE`, `REPLICATION CLIENT`, `SELECT`), and a warning when binlog retention is short.
-- [ ] **Own checkpoint** (decision 12): a local SQLite file, written after the sink ack. Recorded as a new decision beside decision 5.
-- [ ] **Purge-aware failure policy.** MySQL deletes old binlogs on a timer, so a long outage loses position instead of filling the disk. Refuse to start if the saved position was purged; expose a metric for how close the position is to being purged.
-- [ ] `start_at: earliest` (replay all retained binlog, duplicates are fine) alongside `now`.
-- [ ] Envelope stays at version 1: `source` is `mysql` and `lsn` carries the position string. Documented.
-- [ ] Managed-service docs: RDS and Aurora (binlog retention procedure), Cloud SQL; PlanetScale listed as unsupported (no binlog access).
-- [ ] MySQL 8 in compose and CI; MariaDB best-effort in CI (decision 13).
-- [ ] Fuzz the translation layer.
+- [x] Binlog reader (go-mysql) as a replica with its own `server_id`. Insert, update and delete rows map to the same events; the `XID` event is the commit boundary.
+- [x] **GTID** when enabled, file plus offset otherwise.
+- [x] **Column names:** require `binlog_row_metadata=FULL` on MySQL 8; fall back to an information-schema lookup, best-effort, where it does not exist.
+- [x] **Types:** JSON, DECIMAL, DATETIME and time zones, BLOB, each with tests.
+- [x] **`mirror init` for MySQL:** outbox table (`CHAR(36)` id, `JSON` payload, `DATETIME(6)`). There is no publication.
+- [x] **Preflight:** `binlog_format=ROW`, row image, privileges (`REPLICATION SLAVE`, `REPLICATION CLIENT`, `SELECT`), and a warning when binlog retention is short.
+- [x] **Own checkpoint** (decision 12): a local SQLite file, written after the sink ack. Recorded as a new decision beside decision 5.
+- [x] **Purge-aware failure policy.** MySQL deletes old binlogs on a timer, so a long outage loses position instead of filling the disk. Refuse to start if the saved position was purged; expose a metric for how close the position is to being purged.
+- [x] `start_at: earliest` (replay all retained binlog, duplicates are fine) alongside `now`.
+- [x] Envelope stays at version 1: `source` is `mysql` and `lsn` carries the position string. Documented.
+- [x] Managed-service docs: RDS and Aurora (binlog retention procedure), Cloud SQL; PlanetScale listed as unsupported (no binlog access).
+- [x] MySQL 8 in compose and CI. *(MariaDB best-effort from decision 13 is not done: untested and documented as unsupported.)*
+- [x] Fuzz the translation layer. *(One 20s run, 3.2M executions, clean; not repeated in CI.)*
 
 ### Exit criteria
 
-- [ ] The Postgres suites pass unchanged after 7a.
-- [ ] The demo runs end to end on MySQL.
-- [ ] The crash harness passes at all four points on MySQL.
-- [ ] Restarting after a purged position refuses to start with a clear message.
-- [ ] Losing the checkpoint file and restarting with `start_at: earliest` recovers with duplicates and no loss.
-- [ ] Adding MySQL changed no core file except registering the new source.
+- [x] The Postgres suites pass unchanged after 7a.
+- [x] The demo runs end to end on MySQL. *(Run by hand and by the integration tests with NATS; there is no MySQL compose demo config yet.)*
+- [x] The crash harness passes at all four points on MySQL. *(NATS destination only; Kafka and SQS skipped when not running.)*
+- [x] Restarting after a purged position refuses to start with a clear message.
+- [x] Losing the checkpoint file and restarting with `start_at: earliest` recovers with duplicates and no loss. *(With NATS the replayed events carry the same ids and are dropped by its dedupe window, so the test sees exactly five messages.)*
+- [x] Adding MySQL changed no core file except registering the new source. *(Plus the generic harness and config plumbing done in 7a.)*
 
 **Size:** L (two halves, each roughly M).
 

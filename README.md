@@ -330,6 +330,11 @@ The at-least-once claim is only as good as the crash test.
 
 Sinks are plugins behind a small interface; the core owns ordering, retries, the dead-letter store and the watermark. See [docs/sinks](docs/sinks/README.md) for each one's delivery semantics, and [docs/writing-a-sink.md](docs/writing-a-sink.md) to add your own.
 
+| Source | Notes |
+|---|---|
+| Postgres | always |
+| MySQL | default build; see [docs/sources/mysql.md](docs/sources/mysql.md) |
+
 | Sink | Build |
 |---|---|
 | NATS JetStream, webhook | always |
@@ -359,7 +364,7 @@ An event goes to **every** sink whose route matches its type.
 
 ### v0.1 — out
 
-- MySQL and MongoDB sources.
+- MongoDB source.
 - Snapshot / backfill / `full_load_then_continuous`.
 - Table-to-table sync, transforms, joins, schema evolution.
 - Kafka and ClickHouse sinks.

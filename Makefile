@@ -18,9 +18,10 @@ test:
 	go test -race ./...
 	go test -race -tags slim ./internal/connectors ./internal/cli
 
-# Needs the compose stack: make up, then export DATABASE_URL and NATS_URL.
+# Needs the compose stack: make up, then export DATABASE_URL and NATS_URL; add the mysql profile for the MySQL tests.
 integration:
 	DATABASE_URL=postgres://mirror:mirror@localhost:5433/mirror NATS_URL=nats://localhost:4222 \
+		MYSQL_DSN='mirror:mirror@tcp(localhost:3307)/mirror' MYSQL_ROOT_DSN='root:mirror@tcp(localhost:3307)/mirror' \
 		go test -count=1 -race ./test/...
 
 fuzz:
