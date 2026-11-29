@@ -82,3 +82,46 @@ func parseStartAt(value string) (pglogrepl.LSN, bool) {
 	}
 	return lsn, true
 }
+
+type SlotStats struct {
+	Exists         bool
+	Active         bool
+	WALStatus      string
+	ConfirmedFlush pglogrepl.LSN
+	CurrentLSN     pglogrepl.LSN
+	RetainedBytes  int64
+}
+
+func (c *Client) SlotStats(ctx context.Context) (SlotStats, error) {
+	var stats SlotStats
+	var confirmed, current string
+	err := c.db.QueryRow(ctx, `
+		SELECT active, coalesce(wal_status, ''), coalesce(confirmed_flush_lsn::text, '0/0'),
+		       pg_current_wal_lsn()::text,
+		       coalesce(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn), 0)::bigint
+		FROM pg_replication_slots WHERE slot_name = $1`, c.cfg.Slot).
+		Scan(&stats.Active, &stats.WALStatus, &confirmed, &current, &stats.RetainedBytes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SlotStats{}, nil
+	}
+	if err != nil {
+		return SlotStats{}, err
+	}
+
+	stats.Exists = true
+	if stats.ConfirmedFlush, err = pglogrepl.ParseLSN(confirmed); err != nil {
+		return SlotStats{}, err
+	}
+	if stats.CurrentLSN, err = pglogrepl.ParseLSN(current); err != nil {
+		return SlotStats{}, err
+	}
+	return stats, nil
+}
+
+// DropSlot fails while a consumer is attached, which is the safe behaviour.
+func (c *Client) DropSlot(ctx context.Context) error {
+	if _, err := c.db.Exec(ctx, `SELECT pg_drop_replication_slot($1)`, c.cfg.Slot); err != nil {
+		return fmt.Errorf("drop slot: %w", err)
+	}
+	return nil
+}

@@ -5,6 +5,8 @@ import (
 	"io"
 	"time"
 
+	"github.com/jackc/pglogrepl"
+
 	"github.com/tomiwa-a/mirror/internal/config"
 	"github.com/tomiwa-a/mirror/internal/source/postgres"
 )
@@ -35,4 +37,19 @@ func printChecks(w io.Writer, checks []postgres.Check) {
 		}
 		fmt.Fprintf(w, "%-4s  %-24s %s\n", status, check.Name, check.Detail)
 	}
+}
+
+func lsn(v uint64) pglogrepl.LSN { return pglogrepl.LSN(v) }
+
+func humanBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for m := n / unit; m >= unit; m /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGT"[exp])
 }

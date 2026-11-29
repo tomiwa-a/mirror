@@ -37,6 +37,8 @@ func (s *memStore) List(context.Context, string) ([]dlq.Entry, error) {
 	return append([]dlq.Entry(nil), s.entries...), nil
 }
 
+func (s *memStore) Depth(context.Context) (map[string]int, error) { return nil, nil }
+
 func (s *memStore) Delete(context.Context, string, string) error { return nil }
 
 var fastRetry = sink.Retry{MaxAttempts: 3, Base: time.Millisecond, Max: 4 * time.Millisecond}
@@ -47,7 +49,7 @@ func start(t *testing.T, opts Options, pattern string, s *memory.Sink, store dlq
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := New(opts, r, map[string]Target{"mem": {Sink: s, Retry: fastRetry}}, store)
+	p := New(opts, r, map[string]Target{"mem": {Sink: s, Retry: fastRetry}}, store, nil)
 	p.Start(context.Background())
 	t.Cleanup(p.Stop)
 	return p

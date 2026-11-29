@@ -90,3 +90,22 @@ func (s *SQLite) Delete(ctx context.Context, eventID, sink string) error {
 		`DELETE FROM dead_letter WHERE event_id = ? AND sink = ?`, eventID, sink)
 	return err
 }
+
+func (s *SQLite) Depth(ctx context.Context) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT sink, count(*) FROM dead_letter GROUP BY sink`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	depth := map[string]int{}
+	for rows.Next() {
+		var sink string
+		var n int
+		if err := rows.Scan(&sink, &n); err != nil {
+			return nil, err
+		}
+		depth[sink] = n
+	}
+	return depth, rows.Err()
+}

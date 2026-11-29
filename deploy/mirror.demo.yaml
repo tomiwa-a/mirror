@@ -1,0 +1,37 @@
+version: "1"
+
+source:
+  postgres:
+    dsn: "${DATABASE_URL}"
+    slot: mirror_slot
+    publication: mirror_pub
+    tables: [public.mirror_outbox]
+    start_at: now
+  outbox:
+    table: public.mirror_outbox
+
+sinks:
+  events:
+    type: nats
+    url: "${NATS_URL}"
+    stream: EVENTS
+    subject_prefix: events
+    duplicate_window: 1h
+  customer_hooks:
+    type: webhook
+    url: "${HOOK_URL}"
+    secret: "${HOOK_SECRET}"
+    timeout: 5s
+    max_attempts: 3
+
+routes:
+  - match: { event_type: "loan.*" }
+    sink: events
+  - match: { event_type: "invoice.*" }
+    sink: customer_hooks
+
+dlq:
+  path: /data/dlq.db
+
+metrics:
+  listen: ":9090"

@@ -37,6 +37,17 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
+// Observer receives delivery outcomes, for metrics.
+type Observer interface {
+	Sent(sink string, ev event.Event, took time.Duration)
+	DeadLettered(sink string, ev event.Event, reason string)
+}
+
+type noopObserver struct{}
+
+func (noopObserver) Sent(string, event.Event, time.Duration)  {}
+func (noopObserver) DeadLettered(string, event.Event, string) {}
+
 type Target struct {
 	Sink  sink.Sink
 	Retry sink.Retry
@@ -59,6 +70,7 @@ type Pipeline struct {
 	router  *router.Router
 	targets map[string]Target
 	store   dlq.Store
+	obs     Observer
 	wm      *checkpoint.Watermark
 
 	mu      sync.Mutex
@@ -79,9 +91,14 @@ type Pipeline struct {
 	err      error
 }
 
-func New(opts Options, r *router.Router, targets map[string]Target, store dlq.Store) *Pipeline {
+// New builds a pipeline. obs may be nil.
+func New(opts Options, r *router.Router, targets map[string]Target, store dlq.Store, obs Observer) *Pipeline {
 	opts = opts.withDefaults()
+	if obs == nil {
+		obs = noopObserver{}
+	}
 	return &Pipeline{
+		obs:     obs,
 		opts:    opts,
 		router:  r,
 		targets: targets,
@@ -112,6 +129,13 @@ func (p *Pipeline) Stop() {
 func (p *Pipeline) Commit(lsn uint64) { p.wm.Commit(lsn) }
 func (p *Pipeline) Ack() uint64       { return p.wm.Ack() }
 func (p *Pipeline) Unrouted() int64   { return p.unrouted.Load() }
+func (p *Pipeline) Buffered() int     { return len(p.slots) }
+
+func (p *Pipeline) Lanes() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.lanes)
+}
 
 func (p *Pipeline) Err() error {
 	select {
@@ -156,6 +180,7 @@ func (p *Pipeline) deadLetterUnrouted(ctx context.Context, ev event.Event) error
 	if err != nil {
 		return fmt.Errorf("dead-letter %s: %w", ev.ID, err)
 	}
+	p.obs.DeadLettered(Unrouted, ev, "unrouted")
 	p.wm.Done(seq)
 	return nil
 }
@@ -237,38 +262,26 @@ func (p *Pipeline) pop(l *lane) item {
 }
 
 func (p *Pipeline) process(name string, it item) {
-	attempts, err := p.deliver(p.targets[name], it.ev)
-	if err != nil {
-		if p.ctx.Err() != nil {
-			return
-		}
-		entry := dlq.Entry{Event: it.ev, Sink: name, Error: err.Error(), Attempts: attempts}
+	t := p.targets[name]
+	res, err := sink.Deliver(p.ctx, t.Sink, t.Retry, it.ev)
+	switch {
+	case err == nil:
+		p.obs.Sent(name, it.ev, res.Took)
+	case p.ctx.Err() != nil:
+		return
+	default:
+		entry := dlq.Entry{Event: it.ev, Sink: name, Error: err.Error(), Attempts: res.Attempts}
 		if perr := p.store.Put(p.ctx, entry); perr != nil {
 			p.fail(fmt.Errorf("dead-letter %s: %w", it.ev.ID, perr))
 			return
 		}
+		reason := "exhausted"
+		if sink.IsPermanent(err) {
+			reason = "permanent"
+		}
+		p.obs.DeadLettered(name, it.ev, reason)
 	}
 	p.wm.Done(it.seq)
-}
-
-func (p *Pipeline) deliver(t Target, ev event.Event) (int, error) {
-	for attempt := 1; ; attempt++ {
-		err := t.Sink.Send(p.ctx, ev)
-		if err == nil {
-			return attempt, nil
-		}
-		if sink.IsPermanent(err) || attempt >= t.Retry.MaxAttempts {
-			return attempt, err
-		}
-
-		timer := time.NewTimer(t.Retry.Backoff(attempt))
-		select {
-		case <-timer.C:
-		case <-p.ctx.Done():
-			timer.Stop()
-			return attempt, p.ctx.Err()
-		}
-	}
 }
 
 // fail records the first fatal error. The event stays unfinished, so the

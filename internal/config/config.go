@@ -43,6 +43,8 @@ type Outbox struct {
 type Sink struct {
 	Type            string `yaml:"type"`
 	URL             string `yaml:"url"`
+	User            string `yaml:"user"`
+	Password        string `yaml:"password"`
 	Stream          string `yaml:"stream"`
 	SubjectPrefix   string `yaml:"subject_prefix"`
 	DuplicateWindow string `yaml:"duplicate_window"`
@@ -50,6 +52,7 @@ type Sink struct {
 	Timeout         string `yaml:"timeout"`
 	MaxAttempts     int    `yaml:"max_attempts"`
 	Backoff         string `yaml:"backoff"`
+	Concurrency     int    `yaml:"concurrency"`
 }
 
 type Route struct {
@@ -163,6 +166,9 @@ func (c *Config) applyDefaults() {
 			}
 			if sink.Backoff == "" {
 				sink.Backoff = "exponential"
+			}
+			if sink.Concurrency == 0 {
+				sink.Concurrency = 4
 			}
 		}
 		c.Sinks[name] = sink

@@ -1,5 +1,11 @@
 name: mirror
 
+x-mirror-env: &mirror-env
+  DATABASE_URL: postgres://mirror:mirror@postgres:5432/mirror
+  NATS_URL: nats://nats:4222
+  HOOK_URL: http://webhook:8081/hook
+  HOOK_SECRET: demo-secret
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -25,7 +31,7 @@ services:
 
   nats:
     image: nats:2.10-alpine
-    command: ["-js", "-m", "8222"]
+    command: ["-js", "-sd", "/data", "-m", "8222"]
     ports:
       - "4222:4222"
       - "8222:8222"
@@ -34,6 +40,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/webhook/Dockerfile
+    environment:
+      HOOK_SECRET: demo-secret
     ports:
       - "8081:8081"
     healthcheck:
@@ -41,3 +49,40 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+
+  subscriber:
+    image: natsio/nats-box:latest
+    command: ["nats", "sub", "-s", "nats://nats:4222", "events.>"]
+    depends_on:
+      - nats
+
+  init:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: mirror:dev
+    command: ["init", "--dsn", "postgres://mirror:mirror@postgres:5432/mirror", "--config", "/data/init.yaml", "--force"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  mirror:
+    image: mirror:dev
+    command: ["run", "--config", "/etc/mirror/mirror.yaml"]
+    restart: unless-stopped
+    environment: *mirror-env
+    volumes:
+      - ./mirror.demo.yaml:/etc/mirror/mirror.yaml:ro
+      - mirror-data:/data
+    ports:
+      - "9090:9090"
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      nats:
+        condition: service_started
+      webhook:
+        condition: service_healthy
+
+volumes:
+  mirror-data:

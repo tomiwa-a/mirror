@@ -133,15 +133,18 @@ func (c *Client) Preflight(ctx context.Context) ([]Check, error) {
 	}
 
 	var active bool
-	var confirmed string
+	var confirmed, walStatus string
 	err = c.db.QueryRow(ctx,
-		`SELECT active, confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = $1`,
-		c.cfg.Slot).Scan(&active, &confirmed)
+		`SELECT active, coalesce(confirmed_flush_lsn::text, ''), coalesce(wal_status, '')
+		 FROM pg_replication_slots WHERE slot_name = $1`,
+		c.cfg.Slot).Scan(&active, &confirmed, &walStatus)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		add("slot", true, false, c.cfg.Slot+" will be created on first run")
 	case err != nil:
 		return nil, err
+	case walStatus == "lost":
+		add("slot", false, false, c.cfg.Slot+" is invalidated (wal_status=lost); drop it and accept the gap")
 	case active:
 		add("slot", false, true, c.cfg.Slot+" is active")
 	default:

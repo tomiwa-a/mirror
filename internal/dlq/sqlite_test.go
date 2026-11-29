@@ -90,3 +90,16 @@ func TestSurvivesReopen(t *testing.T) {
 		t.Fatalf("entries after reopen = %d", len(got))
 	}
 }
+
+func TestDepth(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	s.Put(ctx, entry("e1", "hooks", 8))
+	s.Put(ctx, entry("e2", "hooks", 8))
+	s.Put(ctx, entry("e1", "events", 3))
+
+	got, err := s.Depth(ctx)
+	if err != nil || got["hooks"] != 2 || got["events"] != 1 {
+		t.Fatalf("depth = %v, err %v", got, err)
+	}
+}

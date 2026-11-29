@@ -1,46 +1,58 @@
 # Quickstart
 
-## Requirements
+Managed Postgres (RDS, Aurora, Cloud SQL, Supabase, Neon) needs a parameter-group change and usually a reboot to set `wal_level=logical`. Do that first; the local stack below already has it.
 
-- Go 1.26+
-- Docker with Compose
+## Demo: one command
 
-## 1. Start the local stack
+Requires Docker with Compose.
 
 ```bash
 make up
 ```
 
-Postgres listens on host port `5433` (container `5432`, avoids clashing with a local Postgres) (`mirror`/`mirror`/`mirror`, `wal_level=logical`), NATS on `4222`, and the webhook receiver on `8081`.
+This starts Postgres (host port `5433`), NATS with JetStream, a webhook receiver that verifies signatures, a NATS subscriber, and Mirror itself. A one-shot `init` container creates the outbox table and publication before Mirror starts.
 
-## 2. Build
+Insert an event:
+
+```bash
+docker compose -f deploy/docker-compose.yml exec postgres psql -U mirror -d mirror -c \
+  "INSERT INTO mirror_outbox (aggregate, aggregate_id, event_type, payload)
+   VALUES ('loan', 'L1', 'loan.approved', '{\"amount_cents\": 250000}')"
+docker compose -f deploy/docker-compose.yml logs subscriber        # NATS delivery
+
+docker compose -f deploy/docker-compose.yml exec postgres psql -U mirror -d mirror -c \
+  "INSERT INTO mirror_outbox (aggregate, aggregate_id, event_type, payload)
+   VALUES ('invoice', 'I1', 'invoice.paid', '{\"amount_cents\": 100}')"
+docker compose -f deploy/docker-compose.yml logs webhook           # verified webhook
+```
+
+Break the webhook, watch events land in the dead-letter store, then replay:
+
+```bash
+curl -X POST localhost:8081/fail
+# insert another invoice.* row, wait a few seconds
+docker compose -f deploy/docker-compose.yml exec mirror /mirror status -c /etc/mirror/mirror.yaml
+curl -X POST localhost:8081/ok
+docker compose -f deploy/docker-compose.yml exec mirror /mirror replay -c /etc/mirror/mirror.yaml --sink customer_hooks --all --yes
+```
+
+`curl localhost:9090/readyz` returns `200` while the slot is streaming and sinks are reachable, `503` otherwise. `curl localhost:9090/metrics` serves Prometheus metrics.
+
+Stop and wipe everything with `make down`.
+
+## Your own database
 
 ```bash
 make build
+./bin/mirror init --dsn "$ADMIN_DATABASE_URL"     # outbox table, publication, mirror.yaml
+export DATABASE_URL=... NATS_URL=... HOOK_URL=... HOOK_SECRET=...
+./bin/mirror validate mirror.yaml                 # preflight checks
+./bin/mirror run --config mirror.yaml             # or --dry-run to print events
 ```
 
-## 3. Configure
+The app writes one row per event, in the same transaction as its business change:
 
-```bash
-export DATABASE_URL=postgres://mirror:mirror@localhost:5433/mirror
-export NATS_URL=nats://localhost:4222
-export HOOK_URL=http://localhost:8081/hook
-export HOOK_SECRET=dev-secret
-
-cp mirror.example.yaml mirror.yaml
-./bin/mirror validate mirror.yaml
-```
-
-## 4. Run
-
-```bash
-./bin/mirror run --config mirror.yaml
-```
-
-Phase 2 adds the WAL reader. Until then `run` exits with a "not implemented" error.
-
-## 5. Stop
-
-```bash
-make down
+```sql
+INSERT INTO mirror_outbox (aggregate, aggregate_id, event_type, payload)
+VALUES ('loan', $1, 'loan.approved', $2);
 ```

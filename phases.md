@@ -176,24 +176,24 @@ mirror/
 
 ### Work
 
-- [ ] NATS sink: connect, ensure the stream exists, publish with `Nats-Msg-Id`, honour `duplicate_window`, handle ack timeouts.
-- [ ] Webhook sink: HMAC-SHA256 over `timestamp.body`, `X-Mirror-*` headers, timeout, no redirects, response size cap, per-endpoint concurrency limit.
-- [ ] `mirror status`: LSN, lag, per-sink throughput, DLQ depth, per-lane queue depth.
-- [ ] `mirror replay`: `--sink`, `--event-id`, `--all`, with a confirmation prompt for `--all`.
-- [ ] `mirror slot`: inspect; `drop` requires `--force` and prints what is lost.
-- [ ] Metrics: `lag_seconds`, `events_published_total`, `events_failed_total`, `dlq_depth`, `slot_retained_bytes`, `checkpoint_lsn`, `sink_latency_seconds`.
-- [ ] `/healthz` and `/readyz`.
-- [ ] Dockerfile: static, distroless, non-root, ~20MB.
-- [ ] Docs: quickstart, envelope reference, failure runbook (slot filling, invalidated slot, DLQ replay, resnapshot).
+- [x] NATS sink: connect, ensure the stream exists, publish with `Nats-Msg-Id`, honour `duplicate_window`, handle ack timeouts.
+- [x] Webhook sink: HMAC-SHA256 over `timestamp.body`, `X-Mirror-*` headers, timeout, no redirects, response size cap, per-endpoint concurrency limit.
+- [x] `mirror status`: LSN, lag, per-sink throughput, DLQ depth, per-lane queue depth.
+- [x] `mirror replay`: `--sink`, `--event-id`, `--all`, with a confirmation prompt for `--all`.
+- [x] `mirror slot`: inspect; `drop` requires `--force` and prints what is lost.
+- [x] Metrics: `lag_seconds`, `events_published_total`, `events_failed_total`, `dlq_depth`, `slot_retained_bytes`, `checkpoint_lsn`, `sink_latency_seconds`.
+- [x] `/healthz` and `/readyz`.
+- [x] Dockerfile: static, distroless, non-root, ~20MB.
+- [x] Docs: quickstart, envelope reference, failure runbook (slot filling, invalidated slot, DLQ replay, resnapshot).
 
 ### Exit criteria
 
-- [ ] Insert a row → a NATS subscriber prints the event.
-- [ ] Insert a row → the webhook receiver verifies the signature and prints it.
-- [ ] Toggle `/fail` → events land in the DLQ, other aggregates keep flowing, `mirror status` shows it.
-- [ ] `mirror replay --sink customer_hooks --all` re-delivers with the same `id`.
-- [ ] `/readyz` returns 503 when the slot is not streaming, 200 when it is.
-- [ ] The full demo runs from `docker compose up` with no manual setup.
+- [x] Insert a row → a NATS subscriber prints the event.
+- [x] Insert a row → the webhook receiver verifies the signature and prints it.
+- [x] Toggle `/fail` → events land in the DLQ, other aggregates keep flowing, `mirror status` shows it.
+- [x] `mirror replay --sink customer_hooks --all` re-delivers with the same `id`.
+- [x] `/readyz` returns 503 when the slot is not streaming, 200 when it is.
+- [x] The full demo runs from `docker compose up` with no manual setup.
 
 **Size:** M–L.
 
