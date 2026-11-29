@@ -1,0 +1,53 @@
+version: "1"
+workers: 8
+
+source:
+  postgres:
+    dsn: "${DATABASE_URL}"
+    slot: mirror_slot
+    publication: mirror_pub
+    tables: [public.mirror_outbox]
+    start_at: now
+  outbox:
+    table: public.mirror_outbox
+    columns:
+      id: id
+      aggregate: aggregate
+      aggregate_id: aggregate_id
+      event_type: event_type
+      payload: payload
+      created_at: created_at
+
+sinks:
+  events:
+    type: nats
+    url: "${NATS_URL}"
+    stream: EVENTS
+    subject_prefix: events
+    duplicate_window: 1h
+  customer_hooks:
+    type: webhook
+    url: "${HOOK_URL}"
+    secret: "${HOOK_SECRET}"
+    timeout: 10s
+    max_attempts: 8
+    backoff: exponential
+
+routes:
+  - match: { event_type: "loan.*" }
+    sink: events
+  - match: { event_type: "invoice.*" }
+    sink: customer_hooks
+
+checkpoint:
+  interval: 1s
+
+dlq:
+  path: ./mirror-dlq.db
+
+metrics:
+  listen: ":9090"
+
+log:
+  level: info
+  format: json
