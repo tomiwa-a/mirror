@@ -112,25 +112,25 @@ mirror/
 
 ### Work
 
-- [ ] `mirror init`: create `mirror_outbox` if absent, write a starter config, refuse to overwrite without `--force`.
-- [ ] Preflight: `wal_level`, publication coverage, `REPLICATION` privilege, `max_replication_slots` headroom, `max_slot_wal_keep_size` warning. Print as a table.
-- [ ] Slot creation on first `run` only, never on `init`.
-- [ ] `pglogrepl` reader: connect, identify system, start replication at `confirmed_flush_lsn` or `start_at`.
-- [ ] Decoder: `BEGIN`, `COMMIT`, `RELATION`, `INSERT`, `UPDATE`, `DELETE`, text format only.
-- [ ] Unchanged TOAST columns: decode as absent, never as empty. Log once per table.
-- [ ] Envelope construction: stable `id` derived from `(outbox.id, lsn)`, `occurred_at` from `created_at`.
-- [ ] Outbox column mapping from config.
-- [ ] `--dry-run` prints the envelope as JSON to stdout.
-- [ ] Graceful shutdown on SIGINT/SIGTERM: stop reading, flush, exit 0.
-- [ ] Unit tests for the decoder using captured byte fixtures in `test/fixtures/`.
+- [x] `mirror init`: create `mirror_outbox` if absent, write a starter config, refuse to overwrite without `--force`.
+- [x] Preflight: `wal_level`, publication coverage, `REPLICATION` privilege, `max_replication_slots` headroom, `max_slot_wal_keep_size` warning. Print as a table.
+- [x] Slot creation on first `run` only, never on `init`.
+- [x] `pglogrepl` reader: connect, identify system, start replication at `confirmed_flush_lsn` or `start_at`.
+- [x] Decoder: `BEGIN`, `COMMIT`, `RELATION`, `INSERT`, `UPDATE`, `DELETE`, text format only.
+- [x] Unchanged TOAST columns: decode as absent, never as empty. Log once per table.
+- [x] Envelope construction: stable `id` derived from `(outbox.id, lsn)`, `occurred_at` from `created_at`.
+- [x] Outbox column mapping from config.
+- [x] `--dry-run` prints the envelope as JSON to stdout.
+- [x] Graceful shutdown on SIGINT/SIGTERM: stop reading, flush, exit 0.
+- [x] Unit tests for the decoder using captured byte fixtures in `test/fixtures/`.
 
 ### Exit criteria
 
-- [ ] `psql -c "INSERT INTO mirror_outbox ..."` produces the correct JSON on stdout within one second.
-- [ ] `UPDATE` and `DELETE` on a test table decode correctly (outbox itself is insert-only).
-- [ ] Ctrl-C exits cleanly and the slot is left intact.
-- [ ] Restart resumes from the right position — no duplicates, no gaps, in dry-run.
-- [ ] Decoder tests cover every message type plus a truncated frame.
+- [x] `psql -c "INSERT INTO mirror_outbox ..."` produces the correct JSON on stdout within one second.
+- [x] `UPDATE` and `DELETE` on a test table decode correctly (outbox itself is insert-only).
+- [x] Ctrl-C exits cleanly and the slot is left intact.
+- [x] Restart resumes from the right position — no duplicates, no gaps, in dry-run.
+- [x] Decoder tests cover every message type plus a truncated frame.
 
 **Size:** M. This is the learning-heavy phase. Budget for it.
 

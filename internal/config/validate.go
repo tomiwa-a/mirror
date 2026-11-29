@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -28,6 +29,9 @@ func (c *Config) Validate() error {
 	if pg.Slot == "" {
 		fail("source.postgres.slot: required")
 	}
+	if pg.Publication == "" {
+		fail("source.postgres.publication: required")
+	}
 	if len(pg.Tables) == 0 {
 		fail("source.postgres.tables: at least one table is required")
 	}
@@ -36,6 +40,8 @@ func (c *Config) Validate() error {
 	}
 	if c.Source.Outbox.Table == "" {
 		fail("source.outbox.table: required")
+	} else if len(pg.Tables) > 0 && !slices.Contains(pg.Tables, c.Source.Outbox.Table) {
+		fail("source.postgres.tables: must include the outbox table %s", c.Source.Outbox.Table)
 	}
 	for role, column := range c.Source.Outbox.Columns {
 		if strings.TrimSpace(column) == "" {

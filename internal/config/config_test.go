@@ -13,6 +13,7 @@ source:
   postgres:
     dsn: postgres://mirror:secret@localhost:5432/mirror
     slot: mirror_slot
+    publication: mirror_pub
     tables: [public.mirror_outbox]
 sinks:
   events:
@@ -76,6 +77,20 @@ func TestBadStartAt(t *testing.T) {
 	_, err := loadString(t, strings.Replace(baseConfig, "slot: mirror_slot", "slot: mirror_slot\n    start_at: yesterday", 1))
 	if err == nil || !strings.Contains(err.Error(), "start_at") {
 		t.Fatalf("expected start_at error, got %v", err)
+	}
+}
+
+func TestPublicationRequired(t *testing.T) {
+	_, err := loadString(t, strings.Replace(baseConfig, "    publication: mirror_pub\n", "", 1))
+	if err == nil || !strings.Contains(err.Error(), "publication: required") {
+		t.Fatalf("expected publication error, got %v", err)
+	}
+}
+
+func TestOutboxMustBePublished(t *testing.T) {
+	_, err := loadString(t, strings.Replace(baseConfig, "tables: [public.mirror_outbox]", "tables: [public.other]", 1))
+	if err == nil || !strings.Contains(err.Error(), "must include the outbox table") {
+		t.Fatalf("expected outbox coverage error, got %v", err)
 	}
 }
 

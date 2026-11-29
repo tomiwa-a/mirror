@@ -13,6 +13,7 @@ source:
   postgres:
     dsn: postgres://mirror:secret@localhost:5432/mirror
     slot: mirror_slot
+    publication: mirror_pub
     tables: [public.mirror_outbox]
 sinks:
   events:
@@ -28,7 +29,7 @@ dlq:
 
 func TestValidateAcceptsConfig(t *testing.T) {
 	path := writeConfig(t, validConfig)
-	if err := run(t, "validate", path); err != nil {
+	if err := run(t, "validate", "--offline", path); err != nil {
 		t.Fatalf("validate: %v", err)
 	}
 }
