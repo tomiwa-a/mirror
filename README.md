@@ -346,7 +346,7 @@ The at-least-once claim is only as good as the crash test.
 - Kafka and ClickHouse sinks.
 - Web UI, HA, leader election.
 
-Those are v0.2+ and none of them may leak into the v0.1 code path.
+Those are v0.2+ and none of them may leak into the v0.1 code path. `phases.md` schedules the connectors (Kafka, SQS, MySQL, ClickHouse and more) as Phases 6–9.
 
 ---
 

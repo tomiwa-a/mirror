@@ -1,6 +1,6 @@
 # Phases
 
-v0.1 build order. Five phases. Finish one before starting the next.
+Build order. Phases 1–5 delivered v0.1; phases 6–9 add connectors. Finish one before starting the next.
 
 `README.md` is the spec. This file is the order of work.
 
@@ -19,6 +19,7 @@ Apply to every phase.
 - **Tests are table-driven** where there's more than one case.
 - **One binary, no cgo.** Cross-compiles cleanly.
 - **No premature packages.** A package appears when it has a reason to exist, not to look organised.
+- **The plugin rule.** A connector adds files only inside its own package plus one registration line (see Phases 6–9).
 
 ### Dependencies
 
@@ -34,6 +35,8 @@ Apply to every phase.
 | Tests | `testcontainers/testcontainers-go` (test-only) |
 
 No ORM, no DI framework, no zap, no viper.
+
+Phases 6–9 add one client library per connector (franz-go, AWS SDK v2, go-mysql, clickhouse-go, amqp091-go, the Pub/Sub client, go-redis). Each is imported only by its own package.
 
 ### Definition of done for a phase
 
@@ -229,6 +232,204 @@ mirror/
 
 ---
 
+## Phases 6–9 — Connectors
+
+Phases 1–5 delivered v0.1: Postgres in, NATS and webhooks out. Phases 6–9 widen what Mirror connects to, without touching its guarantees. Order: destinations first (most reach for least effort), then a second source, then analytics, then the long tail of brokers.
+
+### The plugin rule
+
+A connector is a plugin behind a small interface (hexagonal / ports-and-adapters). The core owns ordering, retries, the watermark, the dead-letter store and metrics. A connector owns talking to one system.
+
+> A new connector adds files **only inside its own package**, plus **one registration line**. If adding one means editing the pipeline, router, watermark or DLQ, the interface is wrong: fix the interface first.
+
+A connector is done only when it has all of: it passes the shared conformance suite, it has a docs page, it has a compose demo, it passes the crash harness, and the README connector table is true.
+
+### Decisions pinned for Phases 6–9
+
+These were defaults proposed during planning. Change them here, in this file, before the phase that depends on them starts.
+
+| # | Decision | Applies to |
+|---|---|---|
+| 11 | Routing becomes **all-match**: every matching route fires. Today it is first-match, so overlapping patterns will start delivering to more than one sink. | Phase 6 |
+| 12 | **MySQL keeps its own checkpoint** in a local SQLite file, written after the sink ack. This replaces "the slot is the only checkpoint" for MySQL only. | Phase 7 |
+| 13 | **MariaDB is best-effort**: run in CI, not a supported-and-guaranteed target. | Phase 7 |
+| 14 | **Snapshot / existing-table adoption stays unscheduled.** It is the biggest remaining adoption blocker and the prerequisite for table sync; revisit after Phase 7. | Later |
+| 15 | **No build tags for now.** Every connector is compiled in; binary size is measured and recorded each phase, and slim builds are revisited if it hurts. | All |
+
+---
+
+## Phase 6 — Sink plugin foundation, Kafka, SQS
+
+**Goal:** turn "add a destination" into a clean, tested recipe, then use it for the two biggest destinations.
+
+**Deliverable:** the demo delivers to a Kafka topic and an SQS queue, and a newcomer can write a sink by following one document.
+
+### Work
+
+**Foundation**
+
+- [ ] **Sink registry.** Each sink package registers itself (`sink.Register("kafka", factory)`); the `switch` in `cli/build.go` goes away.
+- [ ] **Per-sink config.** Each sink defines and strictly validates its own settings; the single flat config struct with every sink's fields goes away. Unknown fields are still rejected.
+- [ ] **Common sink options** every sink gets for free: `max_attempts`, backoff, concurrency.
+- [ ] **The sink contract**, written in `docs/writing-a-sink.md`: block until the destination confirms; return a *permanent* error for anything that can never succeed; set the event id and ordering key; honour context cancellation; be safe to call concurrently.
+- [ ] **Conformance suite** (`sinktest`): delivery, retryable vs permanent classification, cancellation, concurrency, oversize messages. A sink that fails it does not ship.
+- [ ] **Sink template** and a worked example, so a new sink is roughly 50 lines.
+- [ ] **`mirror sink test <name>`**: by default checks connection, credentials and that the topic or queue exists. `--send` sends a clearly marked probe event, so nobody's production consumers are surprised.
+
+**Fan-out**
+
+- [ ] One event can reach several sinks (decision 11). The watermark waits for every delivery of an event; a failing sink dead-letters while the others still deliver.
+- [ ] Document the first-match to all-match change.
+
+**Connectors**
+
+- [ ] **Kafka** (franz-go): key `aggregate:id`, `acks=all`, idempotent producer, event id in a header, SASL and TLS, topic must already exist (`sink test` checks), oversize is permanent. Covers Apache Kafka, Confluent, Redpanda, MSK and Azure Event Hubs.
+- [ ] **AWS SQS and SNS**, standard and FIFO: default credential chain (IAM roles work, no keys in config), FIFO group id = key and dedup id = event id, over 256 KB is permanent. Document FIFO's 5-minute dedupe window next to JetStream's.
+- [ ] Compose profiles for Redpanda and LocalStack.
+- [ ] A docs page per sink with its delivery semantics and gotchas.
+- [ ] **Crash harness made sink-agnostic**, so the four `kill -9` points run against NATS, Kafka and SQS.
+
+### Exit criteria
+
+- [ ] The conformance suite passes for every sink, including webhook and NATS.
+- [ ] The crash harness passes for NATS, Kafka and SQS: no loss, duplicates recorded.
+- [ ] One event routed to two sinks with one failing: the failing one is dead-lettered, the other delivers, the watermark advances.
+- [ ] `mirror sink test` catches wrong credentials and a missing topic.
+- [ ] Following only `docs/writing-a-sink.md`, a new sink is added by changing only its own package and one registration line.
+- [ ] Binary size is measured and recorded.
+
+**Size:** L.
+
+---
+
+## Phase 7 — Source plugin foundation and MySQL
+
+**Goal:** let Mirror read from more than one kind of database, then add MySQL.
+
+**Deliverable:** the same demo works against a MySQL outbox, and Postgres behaves exactly as before.
+
+The phase has two halves of roughly equal weight: 7a is a refactor, 7b is MySQL itself.
+
+### Work
+
+**7a. The source abstraction (Postgres must stay green)**
+
+- [ ] A **`Source` interface**: preflight, stream, checkpoint, stats, close. Postgres becomes the first adapter.
+- [ ] **Opaque position.** The watermark never compares positions, only the order of commits, so the position becomes an opaque token instead of a `uint64`.
+- [ ] A **source registry**, with config that keeps existing `source.postgres:` files valid.
+- [ ] `status` becomes source-neutral; `slot` stays Postgres-specific. Metrics become source-neutral, with the old names kept for Postgres.
+- [ ] **Gate:** before any MySQL code is written, the full Postgres unit, integration and crash suites pass unchanged.
+
+**7b. MySQL**
+
+- [ ] Binlog reader (go-mysql) as a replica with its own `server_id`. Insert, update and delete rows map to the same events; the `XID` event is the commit boundary.
+- [ ] **GTID** when enabled, file plus offset otherwise.
+- [ ] **Column names:** require `binlog_row_metadata=FULL` on MySQL 8; fall back to an information-schema lookup, best-effort, where it does not exist.
+- [ ] **Types:** JSON, DECIMAL, DATETIME and time zones, BLOB, each with tests.
+- [ ] **`mirror init` for MySQL:** outbox table (`CHAR(36)` id, `JSON` payload, `DATETIME(6)`). There is no publication.
+- [ ] **Preflight:** `binlog_format=ROW`, row image, privileges (`REPLICATION SLAVE`, `REPLICATION CLIENT`, `SELECT`), and a warning when binlog retention is short.
+- [ ] **Own checkpoint** (decision 12): a local SQLite file, written after the sink ack. Recorded as a new decision beside decision 5.
+- [ ] **Purge-aware failure policy.** MySQL deletes old binlogs on a timer, so a long outage loses position instead of filling the disk. Refuse to start if the saved position was purged; expose a metric for how close the position is to being purged.
+- [ ] `start_at: earliest` (replay all retained binlog, duplicates are fine) alongside `now`.
+- [ ] Envelope stays at version 1: `source` is `mysql` and `lsn` carries the position string. Documented.
+- [ ] Managed-service docs: RDS and Aurora (binlog retention procedure), Cloud SQL; PlanetScale listed as unsupported (no binlog access).
+- [ ] MySQL 8 in compose and CI; MariaDB best-effort in CI (decision 13).
+- [ ] Fuzz the translation layer.
+
+### Exit criteria
+
+- [ ] The Postgres suites pass unchanged after 7a.
+- [ ] The demo runs end to end on MySQL.
+- [ ] The crash harness passes at all four points on MySQL.
+- [ ] Restarting after a purged position refuses to start with a clear message.
+- [ ] Losing the checkpoint file and restarting with `start_at: earliest` recovers with duplicates and no loss.
+- [ ] Adding MySQL changed no core file except registering the new source.
+
+**Size:** L (two halves, each roughly M).
+
+---
+
+## Phase 8 — Batching and ClickHouse
+
+**Goal:** ClickHouse wants events in big groups, not one at a time. Add that capability, then connect ClickHouse.
+
+**Deliverable:** business events land in ClickHouse, and a documented query answers "total approved per day".
+
+ClickHouse receives events and does the adding-up itself with SQL. Mirror does not aggregate. Copying whole tables is a different product and stays on the later list.
+
+### Work
+
+**Batching foundation**
+
+- [ ] **Optional batch interface**: a sink can accept a group of events in one call.
+- [ ] **A batching lane per sink**: events collect until `batch_size` or `flush_interval`, with ordering switched off for that sink (analytics does not need it).
+- [ ] **A failed batch is retried whole.** A permanent failure **splits the batch to isolate the bad event**, so one poison event does not dead-letter a thousand good ones.
+- [ ] The watermark holds every event until its batch is confirmed; the global buffer cap still applies.
+- [ ] Batch-size and flush metrics.
+- [ ] Conformance suite extended for batch sinks.
+
+**ClickHouse**
+
+- [ ] Batch insert over the native protocol.
+- [ ] **Table setup:** `ReplacingMergeTree` keyed by event id, which absorbs duplicates; a setup command creates it.
+- [ ] A deterministic dedupe token per batch.
+- [ ] Docs with copy-pasteable queries, including the `FINAL` caveat for exact counts.
+- [ ] Compose demo with a sample "approved value per day" query and a materialized-view example.
+
+**Stretch, on the same foundation**
+
+- [ ] S3/Parquet: the object key derives from the batch range, so a retried upload overwrites the same object.
+- [ ] BigQuery.
+
+### Exit criteria
+
+- [ ] The crash harness passes for ClickHouse: no loss, and duplicates collapse under the documented query.
+- [ ] A poison event inside a batch is isolated and dead-lettered while the rest of the batch lands.
+- [ ] A 1,000-event batch is a single insert, verified from ClickHouse's own insert log.
+- [ ] The conformance suite passes, including the batch extension.
+- [ ] Adding ClickHouse changed no core file except what the batching foundation required.
+
+**Size:** L.
+
+---
+
+## Phase 9 — More destinations
+
+**Goal:** add the remaining common brokers, and prove the plugin design works for someone who is not us.
+
+**Deliverable:** four more sinks, each added with only its own package.
+
+### Work
+
+- [ ] **RabbitMQ:** exchange plus routing key, publisher confirms, persistent messages, reconnect on channel loss.
+- [ ] **Google Pub/Sub:** ordering keys, tested against the emulator.
+- [ ] **Redis Streams:** `XADD` with the event id as a field, no unsafe trimming by default, TLS and ACL.
+- [ ] **stdout and file sink** (JSON lines) for local development.
+- [ ] **Only if there is demand:** Kinesis, EventBridge, Azure Service Bus.
+- [ ] README connector table and a "choosing a sink" comparison.
+
+### Exit criteria
+
+- [ ] Every new sink passes the conformance suite and the sink-agnostic crash harness.
+- [ ] Each sink's addition touches only its own package and one registration line, checked from the git diff.
+- [ ] Each sink has a compose demo and a docs page.
+- [ ] Someone who did not write the project follows `docs/writing-a-sink.md` and delivers a working sink, or the document is fixed until they can.
+- [ ] Binary size is re-measured and recorded.
+
+**Size:** M for four sinks, because the foundation does the hard work.
+
+---
+
+## Later, not scheduled
+
+- **Snapshot and existing-table adoption** (decision 14).
+- **Trigger helper** that writes row changes into the outbox.
+- **Table sync** into a warehouse.
+- **MongoDB and SQL Server** as sources.
+- **Out-of-process plugins** over gRPC, so connectors need not be compiled in.
+
+---
+
 ## Demo at each phase
 
 | Phase | What you can show |
@@ -238,9 +439,13 @@ mirror/
 | 3 | Ordered delivery, a DLQ entry, a watermark that advances |
 | 4 | A real NATS subscriber and a signed webhook, then a replay |
 | 5 | Crash tests, benchmarks, and a five-minute install |
+| 6 | Events reach a Kafka topic and an SQS queue; `mirror sink test` catches bad credentials |
+| 7 | The same demo on MySQL, with Postgres unchanged |
+| 8 | Events land in ClickHouse and a query shows approved value per day |
+| 9 | RabbitMQ, Pub/Sub and Redis Streams, and an outsider adds a sink from the docs |
 
 ---
 
 ## Out of scope
 
-Everything in `README.md` under **v0.1 — out** stays out. No snapshot, no MySQL, no ClickHouse, no UI, no HA. If a phase starts pulling one of those in, stop and re-read the spec.
+Everything in `README.md` under **v0.1 — out** is out until a phase above schedules it. Phases 6–9 schedule MySQL, Kafka, SQS, ClickHouse and the other brokers. Everything under **Later, not scheduled** stays out. No UI, no HA. If a phase starts pulling in something not listed for it, stop and re-read this file.
