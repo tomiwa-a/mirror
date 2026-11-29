@@ -81,24 +81,24 @@ mirror/
 
 ### Work
 
-- [ ] `go mod init github.com/tomiwa-a/mirror`, Go 1.24.
-- [ ] All packages exist with their public types declared and `TODO` bodies that compile.
-- [ ] CLI: `init`, `validate`, `run`, `status`, `replay`, `slot`, `--version`.
-- [ ] Config: parse YAML, expand `${ENV}`, reject unknown fields, validate required fields, produce readable errors with line numbers.
-- [ ] `mirror.example.yaml` matching the README.
-- [ ] Logging: `slog` JSON, level from config, DSN redaction as a tested function.
-- [ ] `deploy/docker-compose.yml`: Postgres 16 (`wal_level=logical`), NATS 2.10 (`-js`), and a webhook receiver with `/fail` and `/slow` toggles.
-- [ ] `Makefile`: `build`, `test`, `lint`, `bench`, `up`, `down`, `clean`.
-- [ ] `.gitignore`, `.golangci.yml`, GitHub Actions running `vet`, `test`, `build`.
-- [ ] `docs/` stubs for quickstart, envelope, runbook.
+- [x] `go mod init github.com/tomiwa-a/mirror`, Go 1.24.
+- [x] All packages exist with their public types declared and `TODO` bodies that compile.
+- [x] CLI: `init`, `validate`, `run`, `status`, `replay`, `slot`, `--version`.
+- [x] Config: parse YAML, expand `${ENV}`, reject unknown fields, validate required fields, produce readable errors with line numbers.
+- [x] `mirror.example.yaml` matching the README.
+- [x] Logging: `slog` JSON, level from config, DSN redaction as a tested function.
+- [x] `deploy/docker-compose.yml`: Postgres 16 (`wal_level=logical`), NATS 2.10 (`-js`), and a webhook receiver with `/fail` and `/slow` toggles.
+- [x] `Makefile`: `build`, `test`, `lint`, `bench`, `up`, `down`, `clean`.
+- [x] `.gitignore`, `.golangci.yml`, GitHub Actions running `vet`, `test`, `build`.
+- [x] `docs/` stubs for quickstart, envelope, runbook.
 
 ### Exit criteria
 
-- [ ] `make build` produces `bin/mirror`.
-- [ ] `mirror validate mirror.example.yaml` exits 0; a bad config exits non-zero with a useful message.
-- [ ] `docker compose up -d` is healthy; `psql` connects; `nats` stream API responds.
-- [ ] `go test ./...` and `go vet ./...` pass.
-- [ ] CI is green on a fresh clone.
+- [x] `make build` produces `bin/mirror`.
+- [x] `mirror validate mirror.example.yaml` exits 0; a bad config exits non-zero with a useful message.
+- [x] `docker compose up -d` is healthy; `psql` connects; `nats` stream API responds.
+- [x] `go test ./...` and `go vet ./...` pass.
+- [ ] CI is green on a fresh clone. *(pending the first push)*
 
 **Size:** S.
 
