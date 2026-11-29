@@ -22,6 +22,8 @@ type Metrics struct {
 	published  *prometheus.CounterVec
 	failed     *prometheus.CounterVec
 	latency    *prometheus.HistogramVec
+	batchSize  *prometheus.HistogramVec
+	flushes    *prometheus.CounterVec
 	lag        *prometheus.GaugeVec
 	dlqDepth   *prometheus.GaugeVec
 	retained   prometheus.Gauge
@@ -49,6 +51,13 @@ func NewMetrics() *Metrics {
 			Name: "mirror_sink_latency_seconds", Help: "Duration of the final delivery attempt.",
 			Buckets: prometheus.DefBuckets,
 		}, []string{"sink"}),
+		batchSize: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "mirror_batch_size", Help: "Events in each batch sent to a batching sink.",
+			Buckets: prometheus.ExponentialBuckets(1, 4, 8),
+		}, []string{"sink"}),
+		flushes: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "mirror_batch_flushes_total", Help: "Batches sent, by whether the size limit or the flush interval ended them.",
+		}, []string{"sink", "reason"}),
 		lag: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "mirror_lag_seconds", Help: "Now minus occurred_at of the last delivered event.",
 		}, []string{"aggregate"}),
@@ -71,7 +80,7 @@ func NewMetrics() *Metrics {
 	m.purgeHeadroom = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "mirror_source_purge_headroom_files", Help: "Log files that could still be purged before Mirror's position is lost (MySQL).",
 	})
-	m.registry.MustRegister(m.sourceRetained, m.sourceBehind, m.purgeHeadroom, m.published, m.failed, m.latency, m.lag, m.dlqDepth, m.retained, m.checkpoint)
+	m.registry.MustRegister(m.batchSize, m.flushes, m.sourceRetained, m.sourceBehind, m.purgeHeadroom, m.published, m.failed, m.latency, m.lag, m.dlqDepth, m.retained, m.checkpoint)
 	return m
 }
 
@@ -82,6 +91,15 @@ func (m *Metrics) Sent(sink string, ev event.Event, took time.Duration) {
 		m.lag.WithLabelValues(ev.Aggregate).Set(time.Since(ev.OccurredAt).Seconds())
 	}
 	m.count(sink, func(c *SinkCounts) { c.Published++ })
+}
+
+func (m *Metrics) Batch(sink string, size int, full bool, _ time.Duration) {
+	reason := "interval"
+	if full {
+		reason = "size"
+	}
+	m.batchSize.WithLabelValues(sink).Observe(float64(size))
+	m.flushes.WithLabelValues(sink, reason).Inc()
 }
 
 func (m *Metrics) DeadLettered(sink string, ev event.Event, reason string) {

@@ -12,6 +12,15 @@ type Sink interface {
 	Send(ctx context.Context, ev event.Event) error
 }
 
+// BatchSender is implemented by sinks that take a group of events in one call.
+// The pipeline then collects events per sink instead of per aggregate, so
+// per-key ordering is not preserved for these sinks. SendBatch must either
+// accept the whole group or return an error; a Permanent error makes the
+// pipeline split the group to find the event that cannot be accepted.
+type BatchSender interface {
+	SendBatch(ctx context.Context, evs []event.Event) error
+}
+
 type Checker interface {
 	Check(ctx context.Context) error
 }
@@ -22,9 +31,13 @@ type Result struct {
 }
 
 func Deliver(ctx context.Context, s Sink, r Retry, ev event.Event) (Result, error) {
+	return deliver(ctx, r, func() error { return s.Send(ctx, ev) })
+}
+
+func deliver(ctx context.Context, r Retry, send func() error) (Result, error) {
 	for attempt := 1; ; attempt++ {
 		started := time.Now()
-		err := s.Send(ctx, ev)
+		err := send()
 		res := Result{Attempts: attempt, Took: time.Since(started)}
 		if err == nil || IsPermanent(err) || attempt >= r.MaxAttempts {
 			return res, err
@@ -38,4 +51,8 @@ func Deliver(ctx context.Context, s Sink, r Retry, ev event.Event) (Result, erro
 			return res, ctx.Err()
 		}
 	}
+}
+
+func DeliverBatch(ctx context.Context, s BatchSender, r Retry, evs []event.Event) (Result, error) {
+	return deliver(ctx, r, func() error { return s.SendBatch(ctx, evs) })
 }

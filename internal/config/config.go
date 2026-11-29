@@ -52,6 +52,8 @@ type Sink struct {
 	BackoffBase string         `yaml:"backoff_base"`
 	BackoffMax  string         `yaml:"backoff_max"`
 	Concurrency int            `yaml:"concurrency"`
+	BatchSize   int            `yaml:"batch_size"`
+	FlushEvery  string         `yaml:"flush_interval"`
 	Settings    map[string]any `yaml:",inline"`
 }
 

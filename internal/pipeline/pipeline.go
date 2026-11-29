@@ -52,6 +52,7 @@ func (noopObserver) DeadLettered(string, event.Event, string) {}
 type Target struct {
 	Sink  sink.Sink
 	Retry sink.Retry
+	Batch *Batch // set only for sinks that implement sink.BatchSender
 }
 
 type item struct {
@@ -67,12 +68,13 @@ type lane struct {
 }
 
 type Pipeline struct {
-	opts    Options
-	router  *router.Router
-	targets map[string]Target
-	store   dlq.Store
-	obs     Observer
-	wm      *checkpoint.Watermark[source.Position]
+	opts     Options
+	router   *router.Router
+	targets  map[string]Target
+	batchers map[string]*batcher
+	store    dlq.Store
+	obs      Observer
+	wm       *checkpoint.Watermark[source.Position]
 
 	mu      sync.Mutex
 	lanes   map[string]*lane
@@ -98,18 +100,25 @@ func New(opts Options, r *router.Router, targets map[string]Target, store dlq.St
 	if obs == nil {
 		obs = noopObserver{}
 	}
+	batchers := map[string]*batcher{}
+	for name, t := range targets {
+		if t.Batch != nil {
+			batchers[name] = &batcher{name: name, target: t, in: make(chan item, opts.MaxBuffered)}
+		}
+	}
 	return &Pipeline{
-		obs:     obs,
-		opts:    opts,
-		router:  r,
-		targets: targets,
-		store:   store,
-		wm:      checkpoint.New[source.Position](),
-		lanes:   map[string]*lane{},
-		space:   make(chan struct{}),
-		ready:   make(chan *lane, opts.MaxBuffered),
-		slots:   make(chan struct{}, opts.MaxBuffered),
-		failed:  make(chan struct{}),
+		batchers: batchers,
+		obs:      obs,
+		opts:     opts,
+		router:   r,
+		targets:  targets,
+		store:    store,
+		wm:       checkpoint.New[source.Position](),
+		lanes:    map[string]*lane{},
+		space:    make(chan struct{}),
+		ready:    make(chan *lane, opts.MaxBuffered),
+		slots:    make(chan struct{}, opts.MaxBuffered),
+		failed:   make(chan struct{}),
 	}
 }
 
@@ -118,6 +127,10 @@ func (p *Pipeline) Start(ctx context.Context) {
 	for range p.opts.Workers {
 		p.wg.Add(1)
 		go p.worker()
+	}
+	for _, b := range p.batchers {
+		p.wg.Add(1)
+		go p.runBatcher(b)
 	}
 }
 
@@ -176,6 +189,10 @@ func (p *Pipeline) submitTo(ctx context.Context, name string, ev event.Event) er
 		return p.err
 	}
 
+	if _, ok := p.batchers[name]; ok {
+		p.submitBatched(name, ev)
+		return nil
+	}
 	if err := p.enqueue(ctx, ev.Key+"|"+name, name, ev); err != nil {
 		<-p.slots
 		return err

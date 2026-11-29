@@ -46,6 +46,28 @@ func (s *Sink) Send(ctx context.Context, ev event.Event) error {
 	return nil
 }
 
+// SendBatch accepts the group whole or not at all, like a real batch insert.
+func (s *Sink) SendBatch(ctx context.Context, evs []event.Event) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, ev := range evs {
+		s.mu.Lock()
+		s.attempts[ev.ID]++
+		attempt := s.attempts[ev.ID]
+		s.mu.Unlock()
+		if s.fail != nil {
+			if err := s.fail(ev, attempt); err != nil {
+				return err
+			}
+		}
+	}
+	s.mu.Lock()
+	s.delivered = append(s.delivered, evs...)
+	s.mu.Unlock()
+	return nil
+}
+
 func (s *Sink) Delivered() []event.Event {
 	s.mu.Lock()
 	defer s.mu.Unlock()

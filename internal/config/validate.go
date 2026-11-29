@@ -34,10 +34,10 @@ func (c *Config) Validate() error {
 		if sink.Type == "" {
 			fail("sinks.%s.type: required", name)
 		}
-		if sink.MaxAttempts < 0 || sink.Concurrency < 0 {
-			fail("sinks.%s: max_attempts and concurrency must not be negative", name)
+		if sink.MaxAttempts < 0 || sink.Concurrency < 0 || sink.BatchSize < 0 {
+			fail("sinks.%s: max_attempts, concurrency and batch_size must not be negative", name)
 		}
-		for key, value := range map[string]string{"backoff_base": sink.BackoffBase, "backoff_max": sink.BackoffMax} {
+		for key, value := range map[string]string{"backoff_base": sink.BackoffBase, "backoff_max": sink.BackoffMax, "flush_interval": sink.FlushEvery} {
 			if value == "" {
 				continue
 			}

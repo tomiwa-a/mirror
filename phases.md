@@ -362,12 +362,12 @@ ClickHouse receives events and does the adding-up itself with SQL. Mirror does n
 
 **Batching foundation**
 
-- [ ] **Optional batch interface**: a sink can accept a group of events in one call.
-- [ ] **A batching lane per sink**: events collect until `batch_size` or `flush_interval`, with ordering switched off for that sink (analytics does not need it).
-- [ ] **A failed batch is retried whole.** A permanent failure **splits the batch to isolate the bad event**, so one poison event does not dead-letter a thousand good ones.
-- [ ] The watermark holds every event until its batch is confirmed; the global buffer cap still applies.
-- [ ] Batch-size and flush metrics.
-- [ ] Conformance suite extended for batch sinks.
+- [x] **Optional batch interface**: a sink can accept a group of events in one call.
+- [x] **A batching lane per sink**: events collect until `batch_size` or `flush_interval`, with ordering switched off for that sink (analytics does not need it).
+- [x] **A failed batch is retried whole.** A permanent failure **splits the batch to isolate the bad event**, so one poison event does not dead-letter a thousand good ones.
+- [x] The watermark holds every event until its batch is confirmed; the global buffer cap still applies.
+- [x] Batch-size and flush metrics.
+- [x] Conformance suite extended for batch sinks. *(Proved on the memory sink; ClickHouse will be the first real one.)*
 
 **ClickHouse**
 

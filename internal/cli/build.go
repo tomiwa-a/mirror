@@ -33,6 +33,9 @@ func loadConfig(path string) (*config.Config, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: sinks.%s: %w", path, name, err)
 		}
+		if (sc.BatchSize > 0 || sc.FlushEvery != "") && !reg.Batching {
+			return nil, fmt.Errorf("%s: sinks.%s (%s): batch_size and flush_interval are not supported by this sink", path, name, sc.Type)
+		}
 		if err := reg.Validate(specFor(name, sc, nil)); err != nil {
 			return nil, fmt.Errorf("%s: sinks.%s (%s): %w", path, name, sc.Type, err)
 		}
@@ -114,7 +117,27 @@ func buildSinks(ctx context.Context, cfg *config.Config, logger *slog.Logger) (m
 		built = append(built, s)
 
 		retry, concurrency := retryFor(reg, sc)
-		targets[name] = pipeline.Target{Sink: sink.Limit(s, concurrency), Retry: retry}
+		target := pipeline.Target{Sink: sink.Limit(s, concurrency), Retry: retry}
+		if _, ok := s.(sink.BatchSender); ok {
+			target.Batch = batchFor(sc)
+		}
+		targets[name] = target
 	}
 	return targets, closeAll, nil
+}
+
+const (
+	defaultBatchSize  = 1000
+	defaultFlushEvery = time.Second
+)
+
+func batchFor(sc config.Sink) *pipeline.Batch {
+	b := &pipeline.Batch{Size: defaultBatchSize, Interval: defaultFlushEvery}
+	if sc.BatchSize > 0 {
+		b.Size = sc.BatchSize
+	}
+	if d, err := time.ParseDuration(sc.FlushEvery); err == nil {
+		b.Interval = d
+	}
+	return b
 }

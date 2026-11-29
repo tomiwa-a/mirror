@@ -41,6 +41,7 @@ type Fixture struct {
 }
 
 func Run(t *testing.T, f Fixture) {
+	runBatch(t, f)
 	t.Run("delivers an event intact", func(t *testing.T) {
 		s := f.New(t)
 		ev := newEvent("a", 1)
@@ -179,6 +180,81 @@ func Run(t *testing.T, f Fixture) {
 			err := s.Send(context.Background(), *f.Poison)
 			if err == nil || !sink.IsPermanent(err) {
 				t.Fatalf("err = %v, want a permanent error", err)
+			}
+		})
+	}
+}
+
+// runBatch holds batch sinks to the extra part of the contract. It runs only
+// for sinks that implement sink.BatchSender.
+func runBatch(t *testing.T, f Fixture) {
+	if _, ok := f.New(t).(sink.BatchSender); !ok {
+		return
+	}
+	batchOf := func(name string, n int) []event.Event {
+		evs := make([]event.Event, n)
+		for i := range evs {
+			evs[i] = newEvent(fmt.Sprintf("%s%d", name, i), i)
+		}
+		return evs
+	}
+
+	t.Run("batch: delivers every event of a group", func(t *testing.T) {
+		s := f.New(t).(sink.BatchSender)
+		evs := batchOf("g", 50)
+		if err := s.SendBatch(context.Background(), evs); err != nil {
+			t.Fatalf("SendBatch: %v", err)
+		}
+		for _, ev := range evs {
+			got := waitFor(t, f, ev.ID)
+			if got.Key != ev.Key || !sameJSON(got.Payload, ev.Payload) {
+				t.Fatalf("event changed in transit: sent %+v, got %+v", ev, got)
+			}
+		}
+	})
+
+	t.Run("batch: redelivering a group is accepted", func(t *testing.T) {
+		s := f.New(t).(sink.BatchSender)
+		evs := batchOf("again", 5)
+		for range 2 {
+			if err := s.SendBatch(context.Background(), evs); err != nil {
+				t.Fatalf("SendBatch: %v", err)
+			}
+		}
+		waitFor(t, f, evs[4].ID)
+	})
+
+	t.Run("batch: honours a cancelled context", func(t *testing.T) {
+		s := f.New(t).(sink.BatchSender)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := s.SendBatch(ctx, batchOf("cancelled", 3)); err == nil {
+			t.Error("SendBatch succeeded with a cancelled context")
+		}
+	})
+
+	if f.Down != nil {
+		t.Run("batch: an unhealthy destination is a retryable error", func(t *testing.T) {
+			s := f.New(t).(sink.BatchSender)
+			restore := f.Down(t)
+			err := s.SendBatch(context.Background(), batchOf("down", 3))
+			if err == nil || sink.IsPermanent(err) {
+				t.Fatalf("err = %v, want a retryable error", err)
+			}
+			restore()
+		})
+	}
+
+	if f.Poison != nil {
+		t.Run("batch: a group with an unacceptable event is permanent", func(t *testing.T) {
+			s := f.New(t).(sink.BatchSender)
+			evs := append(batchOf("mixed", 3), *f.Poison)
+			if err := s.SendBatch(context.Background(), evs); err == nil || !sink.IsPermanent(err) {
+				t.Fatalf("err = %v, want a permanent error", err)
+			}
+			// The pipeline resends the group without it, which must work.
+			if err := s.SendBatch(context.Background(), evs[:3]); err != nil {
+				t.Fatalf("resending the good events: %v", err)
 			}
 		})
 	}

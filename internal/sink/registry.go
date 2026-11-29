@@ -27,6 +27,9 @@ type Registration struct {
 	New         func(ctx context.Context, spec Spec) (Sink, error)
 	Retry       Retry
 	Concurrency int // simultaneous sends; 0 means unlimited
+	// Batching marks a sink that implements BatchSender, so batch_size and
+	// flush_interval are accepted for it and rejected for every other sink.
+	Batching bool
 }
 
 // Filled by package init functions, like database/sql drivers, and read-only
@@ -62,7 +65,26 @@ func Limit(s Sink, n int) Sink {
 	if n <= 0 {
 		return s
 	}
-	return &limited{Sink: s, slots: make(chan struct{}, n)}
+	l := &limited{Sink: s, slots: make(chan struct{}, n)}
+	if b, ok := s.(BatchSender); ok {
+		return &limitedBatch{limited: l, batch: b}
+	}
+	return l
+}
+
+type limitedBatch struct {
+	*limited
+	batch BatchSender
+}
+
+func (l *limitedBatch) SendBatch(ctx context.Context, evs []event.Event) error {
+	select {
+	case l.slots <- struct{}{}:
+		defer func() { <-l.slots }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return l.batch.SendBatch(ctx, evs)
 }
 
 type limited struct {
