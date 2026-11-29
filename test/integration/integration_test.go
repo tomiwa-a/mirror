@@ -20,8 +20,11 @@ import (
 	"github.com/tomiwa-a/mirror/test/harness"
 )
 
-func TestOrderingAndNoGaps(t *testing.T) {
-	env := harness.Setup(t)
+func TestOrderingAndNoGaps(t *testing.T) { orderingScenario(t, harness.Setup(t)) }
+
+// orderingScenario inserts events for several aggregates in random interleaving
+// and checks each arrives complete and in order, whatever the source database.
+func orderingScenario(t *testing.T, env *harness.Env) {
 	node := env.NewNode(t, harness.NodeOpts{})
 	proc := node.Start("")
 	defer proc.Stop()

@@ -1,4 +1,4 @@
-// Package harness runs the real mirror binary against real Postgres and NATS
+// Package harness runs the real mirror binary against a real database and NATS
 // for the integration and crash suites. Tests skip unless DATABASE_URL and
 // NATS_URL are set (the compose stack provides both).
 package harness
@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,7 +30,8 @@ import (
 type Env struct {
 	DSN     string
 	NATSURL string
-	DB      *pgx.Conn
+	DB      *pgx.Conn // the Postgres connection; nil for a MySQL source
+	backend backend
 }
 
 func Setup(t *testing.T) *Env {
@@ -65,7 +67,7 @@ func Setup(t *testing.T) *Env {
 	if _, err := db.Exec(ctx, "TRUNCATE mirror_outbox"); err != nil {
 		t.Fatal(err)
 	}
-	return &Env{DSN: dsn, NATSURL: natsURL, DB: db}
+	return &Env{DSN: dsn, NATSURL: natsURL, DB: db, backend: &pgBackend{db: db, dsn: dsn}}
 }
 
 var (
@@ -102,17 +104,23 @@ type NodeOpts struct {
 	Webhook string
 	// Dest is where events are delivered; the default is NATS.
 	Dest Destination
+	// StartAt is a MySQL source's first-run position: "now" (the default) or "earliest".
+	StartAt string
 }
 
 // Node is one isolated mirror deployment: its own slot and DLQ.
 type Node struct {
-	t       *testing.T
-	env     *Env
-	Slot    string
-	dest    Destination
-	DLQ     string
-	Config  string
-	Metrics string
+	t          *testing.T
+	env        *Env
+	Slot       string
+	serverID   uint32
+	startAt    string
+	last       *Proc // the most recently started process, for diagnostics
+	Checkpoint string
+	dest       Destination
+	DLQ        string
+	Config     string
+	Metrics    string
 }
 
 func randomName() string {
@@ -136,8 +144,8 @@ func (e *Env) NewNode(t *testing.T, opts NodeOpts) *Node {
 	dir := t.TempDir()
 	n := &Node{
 		t: t, env: e,
-		Slot: "slot_" + name,
-		DLQ:  filepath.Join(dir, "dlq.db"), Config: filepath.Join(dir, "mirror.yaml"),
+		Slot: "slot_" + name, serverID: randomServerID(), startAt: cmpOr(opts.StartAt, "now"), Checkpoint: filepath.Join(dir, "checkpoint.db"),
+		DLQ: filepath.Join(dir, "dlq.db"), Config: filepath.Join(dir, "mirror.yaml"),
 		Metrics: "127.0.0.1:" + freePort(t),
 	}
 
@@ -158,14 +166,7 @@ func (e *Env) NewNode(t *testing.T, opts NodeOpts) *Node {
 	}
 
 	cfg := fmt.Sprintf(`version: "1"
-source:
-  postgres:
-    dsn: %q
-    slot: %s
-    publication: mirror_pub
-    tables: [public.mirror_outbox]
-  outbox:
-    table: public.mirror_outbox
+%s
 sinks:
 %s
 routes:
@@ -173,11 +174,12 @@ routes:
     sink: out
 checkpoint:
   interval: 100ms
+  path: %s
 dlq:
   path: %s
 metrics:
   listen: %q
-`, e.DSN, n.Slot, sink, n.DLQ, n.Metrics)
+`, e.backend.sourceYAML(n), sink, n.Checkpoint, n.DLQ, n.Metrics)
 	if err := os.WriteFile(n.Config, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -186,15 +188,7 @@ metrics:
 	return n
 }
 
-func (n *Node) cleanup() {
-	ctx := context.Background()
-	for range 20 {
-		if _, err := n.env.DB.Exec(ctx, `SELECT pg_drop_replication_slot($1)`, n.Slot); err == nil {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
+func (n *Node) cleanup() { n.env.backend.cleanup(n) }
 
 type Proc struct {
 	cmd  *exec.Cmd
@@ -216,6 +210,12 @@ func (n *Node) Start(failpoint string, args ...string) *Proc {
 	}
 
 	p := &Proc{cmd: cmd, done: make(chan struct{}), Out: out}
+	n.last = p
+	n.t.Cleanup(func() {
+		if n.t.Failed() {
+			n.t.Logf("mirror output:\n%s", out)
+		}
+	})
 	go func() { cmd.Wait(); close(p.done) }()
 	n.t.Cleanup(func() { p.Kill() })
 	return p
@@ -262,36 +262,38 @@ func (p *Proc) Stop() {
 	}
 }
 
+// WaitStreaming blocks until the node reports ready: the source is streaming
+// and its sinks are reachable.
 func (n *Node) WaitStreaming() {
 	n.t.Helper()
-	Eventually(n.t, 20*time.Second, "slot to become active", func() bool {
-		var active bool
-		err := n.env.DB.QueryRow(context.Background(),
-			`SELECT active FROM pg_replication_slots WHERE slot_name = $1`, n.Slot).Scan(&active)
-		return err == nil && active
-	})
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if resp, err := http.Get("http://" + n.Metrics + "/readyz"); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			out := ""
+			if n.last != nil {
+				out = n.last.Out.String()
+			}
+			n.t.Fatalf("timed out waiting for mirror to report ready; its output:\n%s", out)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func (n *Node) Insert(aggregate, id string, seq int) {
 	n.t.Helper()
-	_, err := n.env.DB.Exec(context.Background(),
-		`INSERT INTO mirror_outbox (aggregate, aggregate_id, event_type, payload)
-		 VALUES ($1, $2, 'loan.updated', jsonb_build_object('n', $3::int))`, aggregate, id, seq)
-	if err != nil {
-		n.t.Fatal(err)
-	}
+	n.env.backend.insert(n.t, aggregate, id, seq)
 }
 
 // InsertBatch writes count rows in a single transaction.
 func (n *Node) InsertBatch(aggregate string, count int) {
 	n.t.Helper()
-	_, err := n.env.DB.Exec(context.Background(),
-		`INSERT INTO mirror_outbox (aggregate, aggregate_id, event_type, payload)
-		 SELECT $1, 'B' || g, 'loan.updated', jsonb_build_object('n', g) FROM generate_series(1, $2::int) g`,
-		aggregate, count)
-	if err != nil {
-		n.t.Fatal(err)
-	}
+	n.env.backend.insertBatch(n.t, aggregate, count)
 }
 
 func (n *Node) Delivered() []event.Event {
@@ -318,4 +320,11 @@ func Eventually(t *testing.T, timeout time.Duration, what string, cond func() bo
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+func cmpOr(v, fallback string) string {
+	if v != "" {
+		return v
+	}
+	return fallback
 }
