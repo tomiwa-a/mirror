@@ -38,17 +38,29 @@ func TestCrashAtEveryPoint(t *testing.T) {
 		{"mid transaction", failpoint.MidTransaction + ":5", true},
 	}
 
-	for _, dest := range destinations {
-		t.Run(dest.name, func(t *testing.T) {
-			for _, tt := range points {
-				t.Run(tt.name, func(t *testing.T) {
-					env := harness.Setup(t)
-					node := env.NewNode(t, harness.NodeOpts{Dest: dest.open(env, t)})
-					crashAndRecover(t, node, tt.point, tt.batch)
+	for _, src := range sources {
+		t.Run(src.name, func(t *testing.T) {
+			for _, dest := range destinations {
+				t.Run(dest.name, func(t *testing.T) {
+					for _, tt := range points {
+						t.Run(tt.name, func(t *testing.T) {
+							env := src.setup(t)
+							node := env.NewNode(t, harness.NodeOpts{Dest: dest.open(env, t)})
+							crashAndRecover(t, node, tt.point, tt.batch)
+						})
+					}
 				})
 			}
 		})
 	}
+}
+
+var sources = []struct {
+	name  string
+	setup func(*testing.T) *harness.Env
+}{
+	{"postgres", harness.Setup},
+	{"mysql", harness.SetupMySQL},
 }
 
 func crashAndRecover(t *testing.T, node *harness.Node, point string, batch bool) {
@@ -96,8 +108,16 @@ func TestCrashAfterDeadLetter(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	env := harness.Setup(t)
-	node := env.NewNode(t, harness.NodeOpts{Webhook: srv.URL})
+	for _, src := range sources {
+		t.Run(src.name, func(t *testing.T) {
+			crashAfterDeadLetter(t, src.setup(t), srv.URL, &hits)
+		})
+	}
+}
+
+func crashAfterDeadLetter(t *testing.T, env *harness.Env, webhook string, hits *atomic.Int64) {
+	hits.Store(0)
+	node := env.NewNode(t, harness.NodeOpts{Webhook: webhook})
 
 	crashing := node.Start(failpoint.AfterDLQ + ":5")
 	node.WaitStreaming()
