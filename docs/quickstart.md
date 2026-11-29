@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Go 1.24+
+- Go 1.25+
 - Docker with Compose
 
 ## 1. Start the local stack
