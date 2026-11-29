@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -19,6 +20,9 @@ type Config struct {
 	OutboxTable string
 	Columns     map[string]string
 	StartAt     string
+
+	// StatusInterval is how often the reader confirms its position.
+	StatusInterval time.Duration
 }
 
 type Client struct {

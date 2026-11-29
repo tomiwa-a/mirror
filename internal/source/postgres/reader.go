@@ -13,7 +13,15 @@ import (
 	"github.com/tomiwa-a/mirror/internal/event"
 )
 
-const standbyInterval = 10 * time.Second
+const defaultStatusInterval = 10 * time.Second
+
+// Handler receives decoded events. Commit marks a transaction boundary and Ack
+// reports the highest LSN that is safe to confirm to Postgres.
+type Handler interface {
+	Submit(ctx context.Context, ev event.Event) error
+	Commit(lsn uint64)
+	Ack() uint64
+}
 
 type Reader struct {
 	client  *Client
@@ -28,7 +36,14 @@ func NewReader(client *Client, decoder *Decoder, logger *slog.Logger) *Reader {
 	return &Reader{client: client, decoder: decoder, logger: logger}
 }
 
-func (r *Reader) Stream(ctx context.Context, start pglogrepl.LSN, emit func(event.Event) error) error {
+func (r *Reader) statusInterval() time.Duration {
+	if d := r.client.cfg.StatusInterval; d > 0 {
+		return d
+	}
+	return defaultStatusInterval
+}
+
+func (r *Reader) Stream(ctx context.Context, start pglogrepl.LSN, h Handler) error {
 	repl, err := r.client.replication(ctx)
 	if err != nil {
 		return err
@@ -42,82 +57,91 @@ func (r *Reader) Stream(ctx context.Context, start pglogrepl.LSN, emit func(even
 		pglogrepl.StartReplicationOptions{PluginArgs: pluginArgs}); err != nil {
 		return fmt.Errorf("start replication: %w", err)
 	}
-
 	r.logger.Info("streaming", "slot", r.client.cfg.Slot, "lsn", start.String())
 
-	ack := start
 	lastStatus := time.Now()
-
-	for {
-		if time.Since(lastStatus) >= standbyInterval {
-			if err := r.sendStatus(ctx, repl, ack); err != nil {
+	for ctx.Err() == nil {
+		if time.Since(lastStatus) >= r.statusInterval() {
+			if err := r.sendStatus(ctx, repl, ackOf(h, start)); err != nil {
 				return err
 			}
 			lastStatus = time.Now()
 		}
 
-		recvCtx, cancel := context.WithTimeout(ctx, standbyInterval)
-		raw, err := repl.ReceiveMessage(recvCtx)
-		cancel()
-
+		sent, err := r.receive(ctx, repl, h, start)
 		if err != nil {
-			if pgconn.Timeout(err) {
-				continue
-			}
 			if ctx.Err() != nil {
 				break
 			}
-			return fmt.Errorf("receive: %w", err)
+			return err
 		}
-
-		copyData, ok := raw.(*pgproto3.CopyData)
-		if !ok || len(copyData.Data) == 0 {
-			continue
-		}
-
-		switch copyData.Data[0] {
-		case pglogrepl.PrimaryKeepaliveMessageByteID:
-			keepalive, err := pglogrepl.ParsePrimaryKeepaliveMessage(copyData.Data[1:])
-			if err != nil {
-				return err
-			}
-			if keepalive.ReplyRequested {
-				if err := r.sendStatus(ctx, repl, ack); err != nil {
-					return err
-				}
-				lastStatus = time.Now()
-			}
-
-		case pglogrepl.XLogDataByteID:
-			xld, err := pglogrepl.ParseXLogData(copyData.Data[1:])
-			if err != nil {
-				return err
-			}
-
-			result, err := r.decoder.Decode(xld.WALData, xld.WALStart)
-			if err != nil {
-				return fmt.Errorf("decode at %s: %w", xld.WALStart, err)
-			}
-			if result.Event != nil {
-				if err := emit(*result.Event); err != nil {
-					return err
-				}
-			}
-			if result.Committed {
-				ack = result.CommitLSN
-			}
+		if sent {
+			lastStatus = time.Now()
 		}
 	}
 
 	finalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 
+	ack := ackOf(h, start)
 	if err := r.sendStatus(finalCtx, repl, ack); err != nil {
 		r.logger.Warn("final status update failed", "error", err)
 		return nil
 	}
 	r.logger.Info("stopped", "acknowledged", ack.String())
 	return nil
+}
+
+// receive handles one message and reports whether it sent a status update.
+func (r *Reader) receive(ctx context.Context, repl *pgconn.PgConn, h Handler, start pglogrepl.LSN) (bool, error) {
+	recvCtx, cancel := context.WithTimeout(ctx, r.statusInterval())
+	raw, err := repl.ReceiveMessage(recvCtx)
+	cancel()
+	if err != nil {
+		if pgconn.Timeout(err) && ctx.Err() == nil {
+			return false, nil
+		}
+		return false, fmt.Errorf("receive: %w", err)
+	}
+
+	msg, ok := raw.(*pgproto3.CopyData)
+	if !ok || len(msg.Data) == 0 {
+		return false, nil
+	}
+
+	switch msg.Data[0] {
+	case pglogrepl.PrimaryKeepaliveMessageByteID:
+		keepalive, err := pglogrepl.ParsePrimaryKeepaliveMessage(msg.Data[1:])
+		if err != nil {
+			return false, err
+		}
+		if keepalive.ReplyRequested {
+			return true, r.sendStatus(ctx, repl, ackOf(h, start))
+		}
+
+	case pglogrepl.XLogDataByteID:
+		xld, err := pglogrepl.ParseXLogData(msg.Data[1:])
+		if err != nil {
+			return false, err
+		}
+		result, err := r.decoder.Decode(xld.WALData, xld.WALStart)
+		if err != nil {
+			return false, fmt.Errorf("decode at %s: %w", xld.WALStart, err)
+		}
+		if result.Event != nil {
+			if err := h.Submit(ctx, *result.Event); err != nil {
+				return false, err
+			}
+		}
+		if result.Committed {
+			h.Commit(uint64(result.CommitLSN))
+		}
+	}
+	return false, nil
+}
+
+func ackOf(h Handler, start pglogrepl.LSN) pglogrepl.LSN {
+	return max(start, pglogrepl.LSN(h.Ack()))
 }
 
 func (r *Reader) sendStatus(ctx context.Context, repl *pgconn.PgConn, lsn pglogrepl.LSN) error {

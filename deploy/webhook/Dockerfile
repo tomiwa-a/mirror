@@ -1,9 +1,7 @@
 FROM golang:1.25-alpine AS build
 WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download
-COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -o /out/webhook ./deploy/webhook
+COPY deploy/webhook/main.go .
+RUN go mod init webhook && CGO_ENABLED=0 go build -trimpath -o /out/webhook .
 
 FROM alpine:3.20
 COPY --from=build /out/webhook /webhook

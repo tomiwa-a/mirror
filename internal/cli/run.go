@@ -68,9 +68,7 @@ func newRunCmd() *cobra.Command {
 			out := json.NewEncoder(cmd.OutOrStdout())
 			out.SetEscapeHTML(false)
 
-			return reader.Stream(ctx, start, func(ev event.Event) error {
-				return out.Encode(ev)
-			})
+			return reader.Stream(ctx, start, &printer{out: out})
 		},
 	}
 
@@ -78,3 +76,14 @@ func newRunCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print events instead of delivering them")
 	return cmd
 }
+
+// printer is the dry-run handler: printing counts as delivery, so the ack
+// follows each commit immediately.
+type printer struct {
+	out *json.Encoder
+	ack uint64
+}
+
+func (p *printer) Submit(_ context.Context, ev event.Event) error { return p.out.Encode(ev) }
+func (p *printer) Commit(lsn uint64)                              { p.ack = lsn }
+func (p *printer) Ack() uint64                                    { return p.ack }

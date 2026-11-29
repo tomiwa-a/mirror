@@ -3,12 +3,14 @@ package cli
 import (
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/tomiwa-a/mirror/internal/config"
 	"github.com/tomiwa-a/mirror/internal/source/postgres"
 )
 
 func postgresConfig(cfg *config.Config) postgres.Config {
+	interval, _ := time.ParseDuration(cfg.Checkpoint.Interval)
 	return postgres.Config{
 		DSN:         cfg.Source.Postgres.DSN,
 		Slot:        cfg.Source.Postgres.Slot,
@@ -17,6 +19,8 @@ func postgresConfig(cfg *config.Config) postgres.Config {
 		OutboxTable: cfg.Source.Outbox.Table,
 		Columns:     cfg.Source.Outbox.Columns,
 		StartAt:     cfg.Source.Postgres.StartAt,
+
+		StatusInterval: interval,
 	}
 }
 

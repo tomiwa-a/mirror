@@ -144,25 +144,25 @@ mirror/
 
 ### Work
 
-- [ ] Lane map: `aggregate:aggregate_id` → bounded queue, created on demand.
-- [ ] Global buffered-event cap and idle lane eviction. Per-lane limits alone are not enough.
-- [ ] Dispatcher: hands lanes with pending work and nothing in flight to free workers.
-- [ ] Worker pool: `workers` config, default 8.
-- [ ] Backpressure: reader blocks when a lane is full. Document that this surfaces as WAL growth.
-- [ ] Retry policy: exponential backoff with jitter, `max_attempts`, retryable vs permanent classification.
-- [ ] Watermark: min across in-flight events; advance only when every sink has acked or DLQ'd.
-- [ ] Standby status update on `checkpoint.interval`.
-- [ ] DLQ: SQLite schema keyed by `(event_id, sink)`, write-before-advance, upsert on replay.
-- [ ] In-memory sink for tests, with scriptable failures.
-- [ ] Router: glob match on `event_type`; unrouted events go to DLQ and increment a counter.
+- [x] Lane map: `aggregate:aggregate_id` → bounded queue, created on demand.
+- [x] Global buffered-event cap and idle lane eviction. Per-lane limits alone are not enough.
+- [x] Dispatcher: hands lanes with pending work and nothing in flight to free workers.
+- [x] Worker pool: `workers` config, default 8.
+- [x] Backpressure: reader blocks when a lane is full. Document that this surfaces as WAL growth.
+- [x] Retry policy: exponential backoff with jitter, `max_attempts`, retryable vs permanent classification.
+- [x] Watermark: min across in-flight events; advance only when every sink has acked or DLQ'd.
+- [x] Standby status update on `checkpoint.interval`.
+- [x] DLQ: SQLite schema keyed by `(event_id, sink)`, write-before-advance, upsert on replay.
+- [x] In-memory sink for tests, with scriptable failures.
+- [x] Router: glob match on `event_type`; unrouted events go to DLQ and increment a counter.
 
 ### Exit criteria
 
-- [ ] 100 events across 10 aggregates with one permanently failing aggregate: the other 9 finish, the failed one lands in the DLQ, the watermark advances.
-- [ ] Per-aggregate order is asserted at the sink in every test.
-- [ ] A full lane blocks the reader and does not grow memory past the global cap.
-- [ ] `kill -9` mid-stream, restart: no loss. (Manual check here; automated in Phase 5.)
-- [ ] `go test -race ./internal/pipeline/...` passes.
+- [x] 100 events across 10 aggregates with one permanently failing aggregate: the other 9 finish, the failed one lands in the DLQ, the watermark advances.
+- [x] Per-aggregate order is asserted at the sink in every test.
+- [x] A full lane blocks the reader and does not grow memory past the global cap.
+- [x] `kill -9` mid-stream, restart: no loss. (Manual check here; automated in Phase 5.)
+- [x] `go test -race ./internal/pipeline/...` passes.
 
 **Size:** L. The hardest correctness work in the project.
 

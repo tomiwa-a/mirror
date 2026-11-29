@@ -2,6 +2,7 @@ package dlq
 
 import (
 	"context"
+	"time"
 
 	"github.com/tomiwa-a/mirror/internal/event"
 )
@@ -11,6 +12,7 @@ type Entry struct {
 	Sink     string
 	Error    string
 	Attempts int
+	FailedAt time.Time
 }
 
 type Store interface {
