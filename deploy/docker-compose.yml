@@ -50,6 +50,39 @@ services:
       timeout: 3s
       retries: 20
 
+  redpanda:
+    profiles: ["kafka"]
+    image: redpandadata/redpanda:latest
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=512M
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+    ports:
+      - "19092:19092"
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster info >/dev/null 2>&1"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  # Pinned: releases after this one refuse to start without a LocalStack account token.
+  localstack:
+    profiles: ["aws"]
+    image: localstack/localstack:3.8.1
+    environment:
+      SERVICES: sqs,sns
+    ports:
+      - "4566:4566"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:4566/_localstack/health >/dev/null"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
   subscriber:
     image: natsio/nats-box:latest
     command: ["nats", "sub", "-s", "nats://nats:4222", "events.>"]

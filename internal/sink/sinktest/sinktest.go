@@ -30,11 +30,9 @@ type Fixture struct {
 	// Down makes the destination unreachable or unhealthy (a retryable fault)
 	// until restore is called.
 	Down func(t *testing.T) (restore func())
-	// Reject makes the destination refuse every message for good (the way a
-	// 400 or an authorisation failure does).
+	// Reject makes the destination refuse every message for good, like a 400.
 	Reject func(t *testing.T) (restore func())
-	// Poison is an event the destination can never accept, such as one over
-	// its size limit.
+	// Poison is an event the destination can never accept, such as an oversize one.
 	Poison *event.Event
 }
 

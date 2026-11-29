@@ -22,7 +22,6 @@ type Config struct {
 	Columns     map[string]string
 	StartAt     string
 
-	// StatusInterval is how often the reader confirms its position.
 	StatusInterval time.Duration
 }
 
@@ -70,7 +69,6 @@ func (c *Client) pg() *pgx.Conn {
 	return c.db
 }
 
-// ReconnectDB replaces the query connection, for use after it has failed.
 func (c *Client) ReconnectDB(ctx context.Context) error {
 	db, err := pgx.Connect(ctx, c.cfg.DSN)
 	if err != nil {
@@ -84,7 +82,6 @@ func (c *Client) ReconnectDB(ctx context.Context) error {
 	return nil
 }
 
-// ResetReplication discards the streaming connection so the next use dials again.
 func (c *Client) ResetReplication(ctx context.Context) {
 	if c.repl != nil {
 		_ = c.repl.Close(ctx)

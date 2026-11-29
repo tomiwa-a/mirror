@@ -12,7 +12,6 @@ type Sink interface {
 	Send(ctx context.Context, ev event.Event) error
 }
 
-// Checker is implemented by sinks that can report whether they are reachable.
 type Checker interface {
 	Check(ctx context.Context) error
 }
@@ -22,7 +21,6 @@ type Result struct {
 	Took     time.Duration // duration of the final attempt
 }
 
-// Deliver sends ev, retrying transient failures according to r.
 func Deliver(ctx context.Context, s Sink, r Retry, ev event.Event) (Result, error) {
 	for attempt := 1; ; attempt++ {
 		started := time.Now()

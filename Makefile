@@ -2,13 +2,21 @@ BIN := bin/mirror
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/tomiwa-a/mirror/internal/cli.version=$(VERSION)
 
-.PHONY: build test integration fuzz lint vuln bench up down clean
+.PHONY: build slim size test integration fuzz lint vuln bench up down clean
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN) ./cmd/mirror
 
+# Core only: Postgres source with the NATS and webhook sinks.
+slim:
+	go build -trimpath -tags slim -ldflags '$(LDFLAGS)' -o bin/mirror-slim ./cmd/mirror
+
+size: build slim
+	@ls -l bin/mirror bin/mirror-slim | awk '{printf "%-22s %6.1f MB\n", $$9, $$5/1048576}'
+
 test:
 	go test -race ./...
+	go test -race -tags slim ./internal/connectors ./internal/cli
 
 # Needs the compose stack: make up, then export DATABASE_URL and NATS_URL.
 integration:

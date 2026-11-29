@@ -97,7 +97,6 @@ func (r *Reader) Stream(ctx context.Context, start pglogrepl.LSN, h Handler) err
 	return nil
 }
 
-// receive handles one message and reports whether it sent a status update.
 func (r *Reader) receive(ctx context.Context, repl *pgconn.PgConn, h Handler, start pglogrepl.LSN) (bool, error) {
 	recvCtx, cancel := context.WithTimeout(ctx, r.statusInterval())
 	raw, err := repl.ReceiveMessage(recvCtx)

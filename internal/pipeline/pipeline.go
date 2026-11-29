@@ -38,7 +38,6 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
-// Observer receives delivery outcomes, for metrics.
 type Observer interface {
 	Sent(sink string, ev event.Event, took time.Duration)
 	DeadLettered(sink string, ev event.Event, reason string)
@@ -92,7 +91,7 @@ type Pipeline struct {
 	err      error
 }
 
-// New builds a pipeline. obs may be nil.
+// obs may be nil.
 func New(opts Options, r *router.Router, targets map[string]Target, store dlq.Store, obs Observer) *Pipeline {
 	opts = opts.withDefaults()
 	if obs == nil {
@@ -147,9 +146,8 @@ func (p *Pipeline) Err() error {
 	}
 }
 
-// Submit delivers ev to every sink its type routes to. It blocks while a lane
-// or the global buffer is full. That block is the backpressure: the reader
-// stops and WAL accumulates in the slot.
+// Submit blocks while a lane or the global buffer is full. That is the
+// backpressure: the reader stops and WAL builds up in the slot.
 func (p *Pipeline) Submit(ctx context.Context, ev event.Event) error {
 	if err := p.Err(); err != nil {
 		return err
@@ -167,8 +165,7 @@ func (p *Pipeline) Submit(ctx context.Context, ev event.Event) error {
 	return nil
 }
 
-// submitTo queues one delivery. Each delivery of an event is tracked on its
-// own, so the watermark waits for every sink an event fans out to.
+// Each fan-out delivery is tracked separately, so the watermark waits for all of them.
 func (p *Pipeline) submitTo(ctx context.Context, name string, ev event.Event) error {
 	select {
 	case p.slots <- struct{}{}:
@@ -242,8 +239,7 @@ func (p *Pipeline) worker() {
 	}
 }
 
-// runLane sends one event, then requeues the lane if more are waiting. A lane
-// is only ever on the ready queue once, so it never has two events in flight.
+// A lane is on the ready queue at most once, so it never has two events in flight.
 func (p *Pipeline) runLane(l *lane) {
 	it := p.pop(l)
 	p.process(l.target, it)

@@ -52,7 +52,6 @@ func newRunCmd() *cobra.Command {
 	return cmd
 }
 
-// openSource connects, runs preflight, and creates the slot if it is absent.
 func openSource(ctx context.Context, cmd *cobra.Command, cfg *config.Config, understand bool) (*postgres.Client, uint64, error) {
 	client, err := postgres.Connect(ctx, postgresConfig(cfg))
 	if err != nil {
@@ -179,9 +178,9 @@ func runLive(ctx context.Context, cmd *cobra.Command, cfg *config.Config, unders
 	return streamWithReconnect(ctx, client, reader, p, logger, start)
 }
 
-// streamWithReconnect keeps the stream alive across connection loss, resuming
-// from the slot's confirmed position. Events in flight at the time are replayed,
-// which at-least-once delivery allows. Decode failures are not retried.
+// streamWithReconnect resumes from the slot's confirmed position after a lost
+// connection. In-flight events are replayed, which at-least-once allows.
+// Decode failures are not retried.
 func streamWithReconnect(ctx context.Context, client *postgres.Client, reader *postgres.Reader,
 	p *pipeline.Pipeline, logger *slog.Logger, start uint64) error {
 	for {

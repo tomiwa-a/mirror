@@ -105,9 +105,8 @@ func (d *Decoder) Decode(data []byte, lsn pglogrepl.LSN) (Result, error) {
 	return Result{}, nil
 }
 
-// checkFrame validates the length fields of row messages before pglogrepl
-// sees them. The library allocates a buffer of the declared size before
-// checking it against the frame, so a corrupt length could request gigabytes.
+// checkFrame validates row-message lengths before pglogrepl sees them: the
+// library allocates the declared size first, so a corrupt length could ask for gigabytes.
 func checkFrame(data []byte) error {
 	switch data[0] {
 	case 'I', 'U', 'D':

@@ -1,4 +1,3 @@
-// Package checkpoint decides which LSN is safe to acknowledge to Postgres.
 package checkpoint
 
 import "sync"

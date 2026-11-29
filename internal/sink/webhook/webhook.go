@@ -1,4 +1,3 @@
-// Package webhook delivers signed HTTP POSTs.
 package webhook
 
 import (

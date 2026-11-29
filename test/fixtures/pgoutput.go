@@ -1,4 +1,3 @@
-// Package fixtures encodes pgoutput messages for decoder tests.
 package fixtures
 
 import (

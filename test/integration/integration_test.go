@@ -20,8 +20,6 @@ import (
 	"github.com/tomiwa-a/mirror/test/harness"
 )
 
-// TestOrderingAndNoGaps inserts events for several aggregates in random
-// interleaving and asserts each aggregate arrives complete and in order.
 func TestOrderingAndNoGaps(t *testing.T) {
 	env := harness.Setup(t)
 	node := env.NewNode(t, harness.NodeOpts{})
@@ -105,8 +103,6 @@ func TestRefusesNonEmptyOutboxWithoutConsent(t *testing.T) {
 	node.WaitStreaming()
 }
 
-// TestReconnectsAfterConnectionLoss kills the walsender and expects mirror to
-// resume on its own and deliver what was written meanwhile.
 func TestReconnectsAfterConnectionLoss(t *testing.T) {
 	env := harness.Setup(t)
 	node := env.NewNode(t, harness.NodeOpts{})

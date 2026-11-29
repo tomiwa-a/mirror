@@ -54,8 +54,7 @@ func TestRegisterRejectsDuplicates(t *testing.T) {
 	Register("zz-dup", Registration{})
 }
 
-func TestLimitCapsConcurrency(t *testing.T) {
-	// Covered end to end by the webhook test; here only the passthrough rule.
+func TestLimitWithoutACapIsAPassthrough(t *testing.T) {
 	var s Sink
 	if Limit(s, 0) != s {
 		t.Fatal("Limit(s, 0) must return s unchanged")

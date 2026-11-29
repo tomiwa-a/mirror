@@ -35,7 +35,6 @@ type Env struct {
 	DB      *pgx.Conn
 }
 
-// Setup returns a clean outbox and a query connection, or skips the test.
 func Setup(t *testing.T) *Env {
 	t.Helper()
 	dsn, natsURL := os.Getenv("DATABASE_URL"), os.Getenv("NATS_URL")
@@ -210,7 +209,6 @@ type Proc struct {
 	Out  *bytes.Buffer
 }
 
-// Start runs `mirror run`. failpoint, if set, is passed as MIRROR_FAILPOINT.
 func (n *Node) Start(failpoint string, args ...string) *Proc {
 	n.t.Helper()
 	cmd := exec.Command(Binary(n.t), append([]string{"run", "-c", n.Config}, args...)...)
@@ -248,7 +246,6 @@ func (p *Proc) Wait(timeout time.Duration) bool {
 	}
 }
 
-// Killed reports whether the process died from SIGKILL.
 func (p *Proc) Killed() bool {
 	ws, ok := p.cmd.ProcessState.Sys().(syscall.WaitStatus)
 	return ok && ws.Signaled() && ws.Signal() == syscall.SIGKILL
@@ -263,7 +260,6 @@ func (p *Proc) Kill() {
 	}
 }
 
-// Stop asks for a graceful shutdown.
 func (p *Proc) Stop() {
 	if !p.Exited() {
 		_ = p.cmd.Process.Signal(os.Interrupt)
@@ -273,7 +269,6 @@ func (p *Proc) Stop() {
 	}
 }
 
-// WaitStreaming blocks until the node's slot has a consumer attached.
 func (n *Node) WaitStreaming() {
 	n.t.Helper()
 	Eventually(n.t, 20*time.Second, "slot to become active", func() bool {
@@ -306,7 +301,6 @@ func (n *Node) InsertBatch(aggregate string, count int) {
 	}
 }
 
-// Delivered returns every message currently in the node's stream.
 func (n *Node) Delivered() []event.Event {
 	n.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

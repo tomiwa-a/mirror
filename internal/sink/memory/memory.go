@@ -8,7 +8,6 @@ import (
 	"github.com/tomiwa-a/mirror/internal/event"
 )
 
-// Fail decides the outcome of an attempt; a nil return delivers the event.
 type Fail func(ev event.Event, attempt int) error
 
 type Sink struct {

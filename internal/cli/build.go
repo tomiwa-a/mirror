@@ -13,7 +13,6 @@ import (
 	"github.com/tomiwa-a/mirror/internal/sink"
 )
 
-// loadConfig parses the file, then lets every sink validate its own settings.
 func loadConfig(path string) (*config.Config, error) {
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -43,7 +42,6 @@ func buildRouter(cfg *config.Config) (*router.Router, error) {
 	return router.New(routes)
 }
 
-// retryFor starts from the sink type's defaults and applies the config's overrides.
 func retryFor(reg sink.Registration, sc config.Sink) (sink.Retry, int) {
 	retry, concurrency := reg.Retry, reg.Concurrency
 	if sc.MaxAttempts > 0 {
@@ -61,7 +59,6 @@ func retryFor(reg sink.Registration, sc config.Sink) (sink.Retry, int) {
 	return retry, concurrency
 }
 
-// buildSinks connects every configured sink. The returned func releases them.
 func buildSinks(ctx context.Context, cfg *config.Config, logger *slog.Logger) (map[string]pipeline.Target, func(), error) {
 	targets := make(map[string]pipeline.Target, len(cfg.Sinks))
 	var built []sink.Sink

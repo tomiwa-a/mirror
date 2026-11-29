@@ -37,20 +37,15 @@ func (s Spec) Decode(v any) error {
 	return nil
 }
 
-// Registration describes how to build one kind of sink.
 type Registration struct {
-	// Validate checks the settings without connecting anywhere.
-	Validate func(Spec) error
-	// New connects and returns a ready sink.
-	New func(ctx context.Context, spec Spec) (Sink, error)
-	// Retry and Concurrency are the defaults when the config does not set them.
+	Validate    func(Spec) error
+	New         func(ctx context.Context, spec Spec) (Sink, error)
 	Retry       Retry
 	Concurrency int // simultaneous sends; 0 means unlimited
 }
 
-// The registry is filled by package init functions, the way database/sql
-// drivers register: a connector is one package plus one import line in
-// internal/connectors. It is read-only after startup.
+// Filled by package init functions, like database/sql drivers, and read-only
+// after startup.
 var registry = map[string]Registration{}
 
 func Register(typ string, r Registration) {
@@ -76,10 +71,8 @@ func Types() []string {
 	return types
 }
 
-// Closer is implemented by sinks that hold connections.
 type Closer interface{ Close() }
 
-// Limit caps simultaneous Send calls to n; n <= 0 returns s unchanged.
 func Limit(s Sink, n int) Sink {
 	if n <= 0 {
 		return s

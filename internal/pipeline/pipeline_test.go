@@ -259,8 +259,6 @@ func TestSinkPanicHaltsWithoutAdvancing(t *testing.T) {
 	}
 }
 
-// TestFanOutDeadLettersOnlyTheFailingSink routes one event to two sinks, one of
-// which rejects it. The other still delivers and the watermark still advances.
 func TestFanOutDeadLettersOnlyTheFailingSink(t *testing.T) {
 	good := memory.New("good", nil)
 	bad := memory.New("bad", func(event.Event, int) error { return sink.Permanent(errors.New("rejected")) })
