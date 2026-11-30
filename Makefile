@@ -2,7 +2,7 @@ BIN := bin/mirror
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/tomiwa-a/mirror/internal/cli.version=$(VERSION)
 
-.PHONY: build slim size test integration fuzz lint vuln bench up down clean
+.PHONY: build slim size test integration fuzz lint lint-ci vuln ci bench up down clean
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN) ./cmd/mirror
@@ -29,7 +29,14 @@ fuzz:
 	go test ./internal/source/postgres -run '^$$' -fuzz FuzzDecode -fuzztime 60s
 
 vuln:
-	govulncheck ./...
+	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+# The checks CI runs, minus the integration job; `make integration` covers that.
+ci: lint-ci vuln test
+
+lint-ci:
+	go vet ./...
+	go run honnef.co/go/tools/cmd/staticcheck@latest ./...
 
 lint:
 	go vet ./...
