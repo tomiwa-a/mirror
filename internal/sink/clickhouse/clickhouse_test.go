@@ -1,6 +1,7 @@
 package clickhouse
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -57,7 +58,7 @@ func TestTokenIsStableAndOrderSensitive(t *testing.T) {
 
 func TestOversizeEventIsPermanent(t *testing.T) {
 	s := &Sink{max: 10}
-	err := s.SendBatch(nil, []event.Event{{ID: "x", Payload: []byte(strings.Repeat("a", 11))}})
+	err := s.SendBatch(context.Background(), []event.Event{{ID: "x", Payload: []byte(strings.Repeat("a", 11))}})
 	if !sink.IsPermanent(err) {
 		t.Fatalf("err = %v, want permanent", err)
 	}
